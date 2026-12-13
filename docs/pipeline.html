@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>GLINT 서비스 파이프라인</title>
+<!-- README 에 들어가는 docs/pipeline.png 의 원본. 고친 뒤 1120x1194 크기로 2배 캡처해 바꿔 넣는다.
+     팀의 「기회 탐색 비서 · 기술 구현 구조」와 기술 구조 조정안의 흐름을 지금 코드의 파일 기준으로 다시 그린 것. -->
+<style>
+@font-face { font-family: Pretendard; font-weight: 100 900; src: url(../web/fonts/Pretendard.woff2); }
+@font-face { font-family: Gasoek; src: url(../web/fonts/GasoekOne.woff2); }
+* { box-sizing: border-box; margin: 0; }
+body { position: relative; width: 1120px; height: 1194px; background: #191817; color: #f4f2ee; font: 15px/1.45 Pretendard; word-break: keep-all; overflow: hidden; }
+svg { position: absolute; inset: 0; }
+div { position: absolute; }
+b { display: block; font-size: 19px; font-weight: 800; letter-spacing: -.02em; }
+code { display: block; margin: 2px 0 8px; font: 600 12.5px/1.3 Consolas, "Cascadia Mono", monospace; letter-spacing: 0; opacity: .62; }
+.box { padding: 14px 14px; background: #f4f2ee; color: #191817; }
+.ai { background: #ffc2da; }
+.todo { border: 2px dashed #8f877d; background: transparent; color: #b9b2a8; }
+.todo code { opacity: .9; }
+.in { top: 60px; width: 245px; height: 144px; }
+.step { top: 314px; width: 158px; height: 236px; }
+.out { top: 630px; height: 160px; padding: 16px; }
+.out b { margin-bottom: 8px; font: 400 34px/1.1 Gasoek; }
+.tile { top: 102px; height: 44px; padding: 5px 9px; background: #3a3734; color: #d5d0c8; font-size: 13.5px; line-height: 1.3; }
+.say { white-space: nowrap; color: #f4f2ee; font-weight: 600; font-size: 15px; }
+.small { font-size: 13px; font-weight: 500; color: #b9b2a8; }
+.note { margin-top: 6px; font-size: 13px; color: #6b5560; }
+.zone { top: 66px; height: 62px; padding: 8px 10px; background: #e3dfd8; font-size: 13.5px; line-height: 1.35; }
+.zone strong { display: block; font-size: 14.5px; }
+.chips { left: 14px; top: 62px; display: flex; gap: 8px; }
+.chip { position: static; height: 32px; padding: 6px 10px; background: #3a3734; color: #e3dfd8; font-size: 13.5px; white-space: nowrap; }
+.legend { top: 18px; display: flex; gap: 18px; align-items: center; font-size: 13.5px; color: #d5d0c8; position: absolute; }
+.legend span::before { content: ""; display: inline-block; width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px; }
+.legend .l1::before { background: #f4f2ee; }
+.legend .l2::before { background: #ffc2da; }
+.legend .l3::before { border: 2px dashed #8f877d; }
+</style>
+</head>
+<body>
+<svg viewBox="0 0 1120 1194" fill="none" stroke="#f4f2ee" stroke-width="2.5">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0 10 5 0 10z" fill="#f4f2ee" stroke="none"/></marker></defs>
+  <!-- 입력 → 이벤트 접수 -->
+  <path d="M178 204v20M439 204v20M700 204v20M135 224h565"/>
+  <path d="M961 204v20h-261" stroke-dasharray="7 6" stroke="#8f877d"/>
+  <g marker-end="url(#a)">
+    <path d="M135 224v88"/>
+    <!-- 처리 단계 사이 -->
+    <path d="M214 432h14"/><path d="M388 432h14"/><path d="M562 432h14"/><path d="M736 432h14"/><path d="M910 432h14"/>
+    <!-- 회신·프로필 변경은 정규화와 중복 판별을 건너뜀 -->
+    <path d="M190 314v-38h450v36"/>
+    <!-- 근거가 없으면 한 번 더 -->
+    <path d="M1005 314v-38H831v36"/>
+    <!-- 모델을 부르기 전에 멈추는 공고 -->
+    <path d="M483 550v78"/><path d="M657 550v78"/>
+    <!-- 판정 세 갈래 -->
+    <path d="M1005 550v78"/><path d="M1005 590H831v38"/><path d="M831 590H712v38"/>
+    <!-- 결과 확정 → 화면 -->
+    <path d="M1005 790v30H216v28"/>
+    <path d="M376 921h26"/>
+    <!-- 화면에서 누른 것은 다시 이벤트 -->
+    <path d="M744 992v28H28V132h26"/>
+  </g>
+  <path d="M483 790v30M831 790v30"/>
+</svg>
+
+<div class="legend" style="left: 56px"><span class="l1">정해진 규칙 (Python)</span><span class="l2">Agent (Deep Agents)</span><span class="l3">아직 없음</span></div>
+
+<!-- 입력 -->
+<div class="box in" style="left: 56px"><b>화면에서 한 행동</b><code>web.py</code>승인, 거절, 제외, 유형 끄기, 프로필 수정, 회신 받기</div>
+<div class="box in" style="left: 317px"><b>예제 이벤트 재생</b><code>replay.py · data/*.jsonl</code>PDF, 사진, 메일로 만든 예제 공고를 JSON으로 적어 시간 순서대로 넣습니다.</div>
+<div class="box in" style="left: 578px"><b>수신함에 붙여 넣기</b><code>web.py</code>Agent 칸에 붙여 넣은 글도 예제와 같은 흐름을 탑니다.</div>
+<div class="box in todo" style="left: 839px"><b>PDF·포스터 읽기</b><code>P1 텍스트층 · P2 OCR</code>지금은 예제 JSON이 대신합니다.</div>
+
+<div class="say" style="left: 252px; top: 246px">회신, 프로필 변경, 재시도는 바로 다시 판단</div>
+<div class="say" style="left: 846px; top: 246px">원문에 없으면 한 번 더</div>
+
+<!-- 처리 단계 -->
+<div class="box step" style="left: 56px"><b>이벤트 접수</b><code>pipeline.py</code>장부에 먼저 적고 새 공고, 정정, 회신, 프로필 변경, 마감 임박으로 나눕니다.</div>
+<div class="box step" style="left: 230px"><b>원문 정규화</b><code>normalize.py</code>문장마다 번호와 위치를 붙이고 마감, 활동 기간, 장소를 뽑습니다.</div>
+<div class="box step" style="left: 404px"><b>같은 활동 찾기</b><code>dedup.py</code>주최, 활동명, 연도, 회차로 이미 받은 공고와 맞춰 보고 바뀐 내용을 찾습니다.</div>
+<div class="box step" style="left: 578px"><b>사전 차단</b><code>pipeline.py</code>이번만 제외한 활동과 추천을 끈 유형을 거릅니다.<div class="note" style="position: static">여기서 멈춘 공고에는 모델을 부르지 않습니다.</div></div>
+<div class="box step ai" style="left: 752px"><b>자격 판단</b><code>judge/</code>읽기 도구로 원문, 프로필, 이력, FAQ, 회신을 보고 판정과 근거 문장 번호를 냅니다.<div class="note" style="position: static">지금은 키워드 규칙이 대신합니다.</div></div>
+<div class="box step" style="left: 926px"><b>근거 확인</b><code>verify.py</code>근거 문장이 이 공고, 이 버전의 원문에 있는지 대조합니다.<div class="note" style="position: static">두 번 다 없으면 ‘확인하지 못했습니다’</div></div>
+
+<div class="say small" style="right: 645px; top: 562px; text-align: right">바뀐 내용 없음<br>정정 전 글</div>
+<div class="say small" style="right: 471px; top: 562px; text-align: right">제외한 활동<br>끈 유형</div>
+<div class="say" style="left: 722px; top: 598px">지원 불가</div>
+<div class="say" style="left: 841px; top: 598px">애매함</div>
+<div class="say" style="left: 1015px; top: 598px">지원 가능</div>
+
+<!-- 세 갈래 -->
+<div class="out" style="left: 230px; width: 506px; background: #2a2826"><b>침묵</b>알리지 않고 이유와 근거만 남깁니다.
+  <div class="tile" style="left: 16px; width: 110px">이미 본 공고</div><div class="tile" style="left: 134px; width: 110px">정정 전 글</div><div class="tile" style="left: 252px; width: 110px">제외한 활동, 끈 유형</div><div class="tile" style="left: 370px; width: 120px">자격, 일정, 지역이 안 맞음</div>
+</div>
+<div class="out" style="left: 752px; width: 158px; background: #ff5b36; color: #191817; font-weight: 500"><b>보류</b>문의 메일 초안이나 나에게 물을 질문을 만듭니다.</div>
+<div class="out" style="left: 926px; width: 158px; background: #2d4bff; font-weight: 500"><b>알림</b>근거가 붙은 준비 목록과 마감일을 냅니다.</div>
+
+<!-- 결과 확정과 화면 -->
+<div class="box" style="left: 56px; top: 850px; width: 320px; height: 142px"><b>결과 확정</b><code>pipeline.py</code>판정을 장부에 쓰고, 지난 문의 초안을 정리하고, 새로 알릴 변화를 고릅니다.</div>
+<div class="box" style="left: 404px; top: 850px; width: 680px; height: 142px"><b>화면</b><code>web/ · web.py (FastAPI)</code>
+  <div class="zone" style="left: 14px; width: 200px"><strong>포스터</strong>알림, 보류 공고</div>
+  <div class="zone" style="left: 224px; width: 210px"><strong>불을 켜지 않은 공고</strong>침묵한 공고와 그 이유</div>
+  <div class="zone" style="left: 444px; width: 222px"><strong>Agent 칸</strong>처리 기록, 정할 일, 붙여 넣기</div>
+</div>
+<div class="say" style="left: 56px; top: 1028px">화면에서 누른 것은 다시 이벤트로 들어갑니다. 메일은 승인해야 나가며, 지금은 발송을 흉내만 냅니다.</div>
+
+<!-- 장부 -->
+<div class="box" style="left: 56px; top: 1062px; width: 1028px; height: 108px; background: #2a2826; color: #f4f2ee; border: 2px solid #f4f2ee"><b>장부</b><code style="opacity: .75">ledger.db (SQLite) · ledger.py</code>
+  <div class="say small" style="left: 260px; top: 18px">모든 단계가 여기에 씁니다. Agent는 읽기 도구로만 보고, 접속한 사람마다 장부를 따로 둡니다.</div>
+  <div class="chips"><div class="chip">이벤트</div><div class="chip">공고 버전과 문장</div><div class="chip">FAQ·회신 원문</div><div class="chip">프로필 버전</div><div class="chip">판정</div><div class="chip">판정 시도</div><div class="chip">문의 초안</div><div class="chip">사용자 행동</div>
+  <div class="chip" style="background: transparent; border: 2px dashed #8f877d; color: #b9b2a8; padding-top: 4px">LangSmith 추적 (run_id)</div></div>
+</div>
+</body>
+</html>
