@@ -1,0 +1,452 @@
+import { $, el } from "./dom.js";
+import { look, plainTitle, poster } from "./poster.js";
+
+const CATEGORIES = ["해커톤", "창업", "공모전", "서포터즈", "봉사", "인턴", "교육"];
+const REGIONS = ["서울", "경기", "인천", "강원", "대전", "세종", "충북", "충남", "광주", "전북", "전남", "대구", "경북", "부산", "울산", "경남", "제주", "온라인"];
+const FIELD = { deadline: "마감일", activity_period: "활동 일정", location: "장소", eligibility: "지원 자격" };
+const MOVED = { deadline: "마감일이", activity_period: "활동 일정이", location: "장소가" };
+const DECISION = { NOTIFY: "알림", HOLD: "보류", SILENT: "침묵", FAILED: "확인 불가" };
+const WHY = {
+  duplicate: "이미 본 공고",
+  stale_repost: "정정 전 내용이 다시 올라옴",
+  excluded_by_user: "내가 제외함",
+  type_blocked: "추천을 끈 유형",
+  ineligible: "지원 자격이 다름",
+  major_mismatch: "다른 전공만 가능",
+  interest_mismatch: "관심 유형이 아님",
+  schedule_conflict: "못 가는 기간과 겹침",
+  region_mismatch: "갈 수 없는 지역",
+  closed: "이미 마감됨",
+};
+const ACTION = {
+  approve: "문의 발송을 승인함 (시뮬레이션)",
+  reject: "문의를 보내지 않기로 함",
+  exclude_once: "이번 활동을 제외함",
+  restore: "제외를 취소함",
+  rejudge: "다시 판정을 요청함",
+  block_type: "이 유형 추천을 끔",
+};
+const SOURCE = { faq: "FAQ", organizer_reply: "주최 측 회신 (시뮬레이션)" };
+
+let S = null; // 서버가 준 현재 상태
+let busy = false;
+let filter = null; // 침묵 사유 필터
+let fresh = new Set(); // 방금 판단이 바뀐 공고. 불이 켜지는 움직임을 한 번만 보여 준다
+
+// --- 날짜와 문장 -------------------------------------------------------------------
+
+const day = (iso) => `${+iso.slice(5, 7)}월 ${+iso.slice(8, 10)}일`;
+const weekday = (iso) => "일월화수목금토"[new Date(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)).getDay()];
+const readable = (text) => String(text ?? "").replace(/\d{4}-\d{2}-\d{2}/g, day);
+const month = (ym) => (ym ? `${ym.slice(0, 4)}년 ${+ym.slice(5)}월` : "미정");
+const period = ({ start, end }) => `${start.slice(0, 4)}년 ${day(start)} ~ ${end.slice(0, 4) === start.slice(0, 4) ? "" : `${end.slice(0, 4)}년 `}${day(end)}`;
+
+function left(c) {
+  if (c.days_left === null) return "마감일 미정";
+  if (c.days_left < 0) return "마감됨";
+  return c.days_left ? `${c.days_left}일 남음` : "오늘 마감";
+}
+
+function me(p) {
+  const grad = p.expected_graduation ? `${month(p.expected_graduation)} 졸업 예정` : "졸업 예정 시기 미정";
+  return [p.degree, p.status, grad, p.major].filter(Boolean).join(" · ");
+}
+
+function verdict(c) {
+  if (c.decision === null) return "확인하지 못했습니다";
+  if (c.decision === "SILENT") return c.alert === "no_longer_available" ? "이제 지원할 수 없습니다" : "알리지 않았습니다";
+  if (c.decision === "NOTIFY") return c.confirmed ? "지원 자격이 확인됐습니다" : "지원할 수 있습니다";
+  if (c.draft?.status === "sent_simulated") return "답을 기다리고 있습니다";
+  if (c.draft?.status === "rejected") return "자격이 미확정입니다";
+  return c.question ? "한 가지만 알려 주세요" : "물어봐야 합니다";
+}
+
+function outcome(j) {
+  const title = plainTitle(j.title);
+  if (j.decision === "NOTIFY") return `알림: ${title}. 지원할 수 있습니다.`;
+  if (j.decision === "HOLD") return `보류: ${title}. 자격을 물어봐야 합니다.`;
+  if (j.decision === "SILENT") return `침묵: ${title}. ${WHY[j.reason_code] || "알릴 필요가 없음"}.`;
+  return `확인 불가: ${title}. 근거를 확인하지 못했습니다.`;
+}
+
+// --- 서버와 주고받기 ----------------------------------------------------------------
+
+async function request(path, body) {
+  const r = await fetch(path, body && { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const data = await r.json().catch(() => ({}));
+  if (r.ok) return data;
+  throw new Error(typeof data.detail === "string" ? data.detail : "입력한 내용을 다시 확인해 주세요.");
+}
+
+/** 버튼 하나를 처리한다. done 은 결과를 사용자에게 알릴 문장이거나, 그 문장을 만드는 함수다. */
+async function act(body, done) {
+  if (busy) return null;
+  busy = true;
+  document.body.classList.add("busy");
+  try {
+    const out = await request("/api/act", body);
+    S = out.state;
+    fresh = new Set(out.judged.map((j) => j.opp_id));
+    render();
+    say(typeof done === "function" ? done(out) : done);
+    return out;
+  } catch (e) {
+    say(e instanceof TypeError ? "서버에 연결하지 못했습니다. 잠시 뒤 다시 눌러 주세요." : e.message, true);
+    return null;
+  } finally {
+    busy = false;
+    document.body.classList.remove("busy");
+  }
+}
+
+let hide;
+function say(text, bad = false) {
+  if (!text) return;
+  const t = $("toast");
+  // 열린 대화 상자는 화면 맨 위 층에 그려지므로, 그 안으로 옮겨야 안내가 가려지지 않는다
+  ($("sheet").open ? $("sheet") : document.body).append(t);
+  t.textContent = text;
+  t.className = `toast show${bad ? " bad" : ""}`;
+  clearTimeout(hide);
+  hide = setTimeout(() => t.classList.remove("show"), 6000);
+}
+
+// --- 포스터 벽 --------------------------------------------------------------------
+
+const button = (label, onclick, kind = "plain") => el("button", { type: "button", class: kind, onclick }, label);
+const link = (label, href, kind = "plain") => el("a", { class: kind, href, target: "_blank", rel: "noopener noreferrer" }, label);
+
+function actions(c) {
+  const open = () => detail(c);
+  const exclude = (label, done) => button(label, () => act({ action: "exclude", opp_id: c.opp_id }, done), c.decision === "SILENT" ? "solid" : "plain");
+  if (c.decision === null) {
+    return [button("다시 판정", () => act({ action: "rejudge", opp_id: c.opp_id }, "다시 판정했습니다."), "solid"), button("원문 보기", open)];
+  }
+  if (c.decision === "SILENT") return [exclude("벽에서 내리기", "벽에서 내렸습니다. 아래 침묵 기록에서 다시 볼 수 있습니다."), button("이유 보기", open)];
+  if (c.decision === "HOLD") {
+    if (c.draft?.status === "pending") return [button("메일 초안 보기", () => mail(c), "solid"), ...mailButtons(c)];
+    if (c.question) return [button("프로필 채우기", profile, "solid"), button("원문과 근거", open)];
+    return [button("원문과 근거", open, "solid")];
+  }
+  const skip = exclude("이번 활동 제외", "이번 활동만 제외했습니다. 같은 유형의 다른 공고는 계속 알려 드립니다.");
+  if (c.confirmed) return [button("준비 목록 보기", open, "solid"), c.url && link("신청 페이지 열기", c.url), skip];
+  const off = () => act({ action: "block", opp_id: c.opp_id }, `${c.category} 추천을 껐습니다. 내 프로필에서 다시 켤 수 있습니다.`);
+  return [button("상세 보기", open, "solid"), skip, c.category && button("이 유형 추천 끄기", off)];
+}
+
+/** 문의 메일의 승인과 거절. 초안 창에서는 고친 문구(values)를 함께 보낸다. */
+function mailButtons(c, values) {
+  const run = async (action, done, extra = {}) => {
+    if (await act({ action, draft_id: c.draft.draft_id, ...extra }, null)) {
+      $("sheet").close();
+      say(done);
+    }
+  };
+  return [
+    button("발송 승인", () => run("approve", "문의를 보냈습니다(시뮬레이션). 아래에서 주최 측 회신을 받아 보세요.", values?.()), values ? "solid" : "plain"),
+    button("보내지 않기", () => run("reject", "문의를 보내지 않았습니다. 자격은 미확정으로 남겨 둡니다.")),
+  ];
+}
+
+const changed = (c) => Object.entries(c.changes)
+  .filter(([k, v]) => v.old && k !== "eligibility")
+  .map(([k, v]) => `${MOVED[k]} ${readable(v.old)}에서 ${readable(v.new)}로 바뀌었습니다.`);
+
+function card(c) {
+  const soon = c.days_left !== null && c.days_left >= 0 && c.days_left <= 3;
+  const notes = changed(c);
+  if (c.question && !c.draft) notes.push(c.question);
+  if (c.similar.length) notes.push(`비슷한 공고(${c.similar.join(", ")})가 있지만 같은 활동인지 확실하지 않아 따로 보여 드립니다.`);
+  return el("article", { class: `lit${c.decision === "SILENT" ? " out" : fresh.has(c.opp_id) ? " on" : ""}` },
+    el("button", { type: "button", class: "poster-button", "aria-label": `${c.title} 원문과 근거 보기`, onclick: () => detail(c) }, poster(c)),
+    el("div", { class: "verdict" }, el("h2", {}, verdict(c)), el("span", { class: soon ? "due soon" : "due" }, left(c))),
+    el("p", { class: "why" }, readable(c.reason), notes.map((n) => el("strong", {}, ` ${n}`))),
+    el("div", { class: "row" }, actions(c)));
+}
+
+function renderWall() {
+  const wall = $("wall");
+  const x = wall.scrollLeft;
+  const order = (c) => c.days_left ?? 9999;
+  const open = S.cards.filter((c) => order(c) >= 0).sort((a, b) => order(a) - order(b));
+  const gone = S.cards.filter((c) => order(c) < 0);
+  const arrived = S.week.length;
+
+  wall.classList.toggle("empty", !open.length);
+  wall.replaceChildren(...(open.length ? open.map(card) : [el("p", {}, arrived
+    ? "지금 불을 켤 만한 공고가 없습니다. 맞는 공고가 오면 여기에 포스터가 켜집니다."
+    : "아직 온 공고가 없습니다. 아래에서 다음 공고를 받아 보세요.")]));
+  wall.scrollLeft = x;
+  $("closed").replaceChildren(...(gone.length ? [el("details", {},
+    el("summary", {}, `마감된 공고 ${gone.length}건`),
+    el("div", { class: "row" }, gone.map((c) => button(plainTitle(c.title), () => detail(c)))))] : []));
+  wall.querySelector(".on")?.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
+
+  $("summary").textContent = !arrived ? "이번 주에 온 공고가 아직 없습니다"
+    : open.length ? `이번 주에 ${arrived}건이 왔고, 확인할 공고는 ${open.length}건입니다`
+    : `이번 주에 온 ${arrived}건은 모두 조용히 넘겼습니다`;
+}
+
+function renderShelf() {
+  const counts = {};
+  for (const s of S.silent) counts[s.reason_code] = (counts[s.reason_code] || 0) + 1;
+  if (!counts[filter]) filter = null;
+  const chip = (code, label) => el("button", {
+    type: "button", class: "chip", "aria-pressed": String(filter === code),
+    onclick: () => { filter = code; fresh.clear(); renderShelf(); },
+  }, label);
+  const reasons = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+  const why = (s) => (s.reason_code === "duplicate" ? `${s.source}에 올라온 같은 공고` : WHY[s.reason_code] || "알릴 필요가 없음");
+  const rows = S.silent.filter((s) => !filter || s.reason_code === filter);
+
+  $("shelf").replaceChildren(...(S.silent.length ? [
+    el("div", { class: "shelf-head" },
+      el("h2", {}, `불을 켜지 않은 ${S.silent.length}건`),
+      reasons.length > 1 && el("div", { class: "chips" }, chip(null, "전체"), reasons.map(([k, n]) => chip(k, `${WHY[k] || "기타"} ${n}`)))),
+    el("div", { class: "shelf" }, rows.map((s) =>
+      el("button", { type: "button", class: fresh.has(s.opp_id) ? "dim on" : "dim", onclick: () => silentDetail(s) },
+        el("b", {}, plainTitle(s.title)), el("span", {}, why(s))))),
+  ] : []));
+}
+
+function renderBar() {
+  const r = S.replay;
+  const step = () => act({ action: "step" }, ({ judged }) =>
+    !judged.length ? "마감이 가까운 공고를 확인했습니다." : judged.length > 1 ? `공고 ${judged.length}건을 다시 판단했습니다.` : outcome(judged[0]));
+  const all = () => act({ action: "play" }, ({ judged }) => `소식 ${judged.length}건을 확인했습니다.`);
+  const reset = () => act({ action: "reset" }, "벽을 비웠습니다. 공고를 하나씩 받아 보세요.");
+  const status = r.can_step ? `준비한 소식 ${r.total}건 중 ${r.done}건을 받았습니다.`
+    : r.waiting_reply ? "문의 메일을 보내면 주최 측 회신이 도착합니다." : "준비한 소식을 모두 받았습니다.";
+
+  $("bar").replaceChildren(
+    el("div", { class: "clock" }, el("span", {}, "시연 시계"), el("b", {}, `${day(S.clock)}(${weekday(S.clock)}) ${S.clock.slice(11, 16)}`)),
+    el("p", {}, status),
+    el("div", { class: "row" },
+      r.done > 0 && button("처음부터 다시 보기", reset),
+      r.can_step && !r.only_replies && button("모두 받기", all),
+      r.can_step && button(r.only_replies ? "주최 측 회신 받기" : "다음 공고 받기", step, "solid")));
+}
+
+function render() {
+  renderWall();
+  renderShelf();
+  renderBar();
+}
+
+// --- 공고 상세 ---------------------------------------------------------------------
+
+function sheet(kind, ...content) {
+  const d = $("sheet");
+  d.className = kind;
+  d.removeAttribute("style");
+  d.replaceChildren(
+    el("button", { type: "button", class: "close", onclick: () => d.close() }, "닫기"),
+    ...content.flat().filter(Boolean));
+  if (!d.open) d.showModal();
+  d.scrollTop = 0;
+  return d;
+}
+
+const block = (title, ...body) => el("section", {}, el("h3", {}, title), body);
+
+function historyOf(c) {
+  const line = (t) => {
+    if (t.kind === "judgment") return `${DECISION[t.code]}: ${readable(t.text)}`;
+    if (t.kind === "action") return ACTION[t.code] || t.code;
+    if (t.kind === "repost") return `${t.text}에서 같은 공고가 다시 도착, 알리지 않음`;
+    if (Number(t.code) === 1) return `${t.text}에서 공고가 도착`;
+    return `${t.text}에서 바뀐 내용이 도착 (${Object.keys(t.detail).map((k) => FIELD[k]).join(", ")})`;
+  };
+  return el("details", {},
+    el("summary", {}, "처리 이력"),
+    el("ol", { class: "log" }, c.timeline.map((t) =>
+      el("li", {}, el("time", {}, `${day(t.at)} ${t.at.slice(11, 16)}`), el("span", {}, line(t))))));
+}
+
+/** 공고 하나의 상세. 왼쪽은 포스터 색으로 판단을, 오른쪽은 흰 종이에 원문과 근거를 보여 준다.
+ *  silent 는 침묵 기록에서 열었을 때의 기록이다. 중복 글이면 원래 공고의 현재 판단과 다를 수 있다. */
+function detail(c, silent = null) {
+  const p = look(c);
+  const repeated = silent && ["duplicate", "stale_repost"].includes(silent.reason_code);
+  const marked = !repeated && c.original.some((s) => s.used);
+  const replies = silent ? [] : c.evidence.filter((x) => x.source_type !== "notice" && x.quote);
+  const facts = [
+    ["주최", c.host],
+    ["마감", c.deadline ? `${day(c.deadline)}(${weekday(c.deadline)}), ${left(c)}` : "공고에서 찾지 못함"],
+    ["활동", c.activity_period && period(c.activity_period)],
+    ["장소", c.location],
+    ["받은 곳", [...new Set(c.sources)].join(", ")],
+  ].filter(([, v]) => v);
+  const hint = repeated ? `${silent.source}에 올라온 글과 같은 활동이라 다시 알리지 않았습니다.`
+    : marked ? "형광펜을 친 문장을 보고 판단했습니다."
+    : "원문의 특정 문장이 아니라 내 프로필 설정에 따라 판단했습니다.";
+  const restore = async () => {
+    let text;
+    if (await act({ action: "restore", opp_id: c.opp_id }, ({ judged }) => { text = outcome(judged.at(-1)); })) {
+      $("sheet").close();
+      say(text);
+    }
+  };
+
+  const d = sheet("detail",
+    el("div", { class: "say" },
+      el("p", { class: "label" }, silent ? `침묵: ${WHY[silent.reason_code] || "알릴 필요가 없음"}` : verdict(c)),
+      el("h2", { id: "sheet-title" }, plainTitle(silent ? silent.title : c.title)),
+      el("p", { class: "lead" }, readable(silent ? silent.reason : c.reason)),
+      silent ? [] : changed(c).map((t) => el("p", {}, t)),
+      el("dl", {}, facts.map(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])),
+      el("div", { class: "row" },
+        silent?.can_restore && button("제외 취소하고 다시 판단", restore, "solid"),
+        !silent && c.draft?.status === "pending" && button("메일 초안 보기", () => mail(c), "solid"),
+        !silent && c.decision === "NOTIFY" && c.url && link("신청 페이지 열기", c.url, "solid"))),
+    el("div", { class: "paper" },
+      !silent && c.checklist.length > 0 && block("준비 목록", el("ul", { class: "todo" }, c.checklist.map((i) =>
+        el("li", {}, el("b", {}, readable(i.label)), el("span", {}, i.quote))))),
+      replies.length > 0 && block(SOURCE[replies[0].source_type], replies.map((x) => el("p", { class: "original" }, el("mark", {}, x.quote)))),
+      block(c.version > 1 ? "정정된 공고 원문" : "공고 원문",
+        el("p", { class: "hint" }, hint),
+        el("p", { class: "original" }, c.original.map((s) => (marked && s.used ? el("mark", {}, s.text) : s.text)))),
+      block("내 학적", el("p", {}, me(S.profile))),
+      historyOf(c)));
+  d.style.setProperty("--bg", silent ? "#2a2826" : p.bg);
+  d.style.setProperty("--ink", silent ? "#f4f2ee" : p.ink);
+  d.style.setProperty("--font", `"${p.font}"`);
+}
+
+async function silentDetail(s) {
+  try {
+    detail(await request(`/api/notice/${encodeURIComponent(s.opp_id)}`), s);
+  } catch {
+    say("공고를 불러오지 못했습니다. 잠시 뒤 다시 눌러 주세요.", true);
+  }
+}
+
+// --- 메일 초안, 공고 붙여넣기 ----------------------------------------------------------
+
+const field = (id, label, control) => {
+  control.id = id;
+  return [el("label", { for: id }, label), control];
+};
+
+function mail(c) {
+  const subject = el("input", { type: "text", maxlength: "300" });
+  const body = el("textarea", { rows: "12", maxlength: "5000" });
+  subject.value = c.draft.subject;
+  body.value = c.draft.body;
+  sheet("form",
+    el("h2", { id: "sheet-title" }, "문의 메일 초안"),
+    el("p", {}, "보내기 전에 고칠 수 있습니다. 발송과 회신은 시뮬레이션이며 실제 메일은 나가지 않습니다."),
+    field("mail-subject", "제목", subject),
+    field("mail-body", "내용", body),
+    el("div", { class: "row" }, mailButtons(c, () => ({ subject: subject.value, body: body.value }))));
+}
+
+function inbox() {
+  const title = el("input", { type: "text", maxlength: "200", required: true });
+  const text = el("textarea", { rows: "10", maxlength: "20000", required: true });
+  const onsubmit = async (e) => {
+    e.preventDefault();
+    let result;
+    if (await act({ action: "inbox", title: title.value, text: text.value }, ({ judged }) => { result = outcome(judged.at(-1)); })) {
+      $("sheet").close();
+      say(result);
+    }
+  };
+  sheet("form", el("form", { onsubmit },
+    el("h2", { id: "sheet-title" }, "공고 붙여넣기"),
+    el("p", {}, "단톡방 글이나 메일로 받은 공고를 그대로 붙여 넣으세요. 다른 공고와 똑같이 확인해서, 맞지 않으면 불을 켜지 않습니다."),
+    field("in-title", "공고 제목", title),
+    field("in-text", "공고 원문", text),
+    el("div", { class: "row" }, el("button", { type: "submit", class: "solid" }, "공고 확인하기"))));
+}
+
+// --- 프로필 -----------------------------------------------------------------------
+
+function select(values, value, show = (v) => v) {
+  return el("select", {}, values.map((v) => el("option", { value: v ?? "", selected: v === value }, show(v))));
+}
+
+function picks(name, all, on) {
+  return el("div", { class: "picks" }, [...new Set([...all, ...on])].map((v) =>
+    el("label", {}, el("input", { type: "checkbox", name, value: v, checked: on.includes(v) }), el("span", {}, v))));
+}
+
+function graduationMonths(current) {
+  const year = +S.clock.slice(0, 4), first = +S.clock.slice(5, 7) - 1;
+  const months = Array.from({ length: 84 }, (_, i) => `${year + Math.floor((first + i) / 12)}-${String(((first + i) % 12) + 1).padStart(2, "0")}`);
+  return [null, ...new Set([...(current ? [current] : []), ...months])].sort();
+}
+
+function profile() {
+  const p = S.profile;
+  const degree = select(["학부", "석사", "박사", "석박통합"], p.degree);
+  const status = select(["재학", "휴학", "졸업", "수료"], p.status);
+  const grad = select(graduationMonths(p.expected_graduation), p.expected_graduation, month);
+  const major = el("input", { type: "text", maxlength: "60" });
+  major.value = p.major;
+  const periods = el("div", { class: "periods" });
+  const addPeriod = (x = {}) => {
+    const row = el("div", {},
+      el("input", { type: "date", "aria-label": "시작 날짜", value: x.start }), "부터",
+      el("input", { type: "date", "aria-label": "끝 날짜", value: x.end }), "까지",
+      button("지우기", () => row.remove()));
+    periods.append(row);
+  };
+  p.unavailable_periods.forEach(addPeriod);
+
+  const onsubmit = async (e) => {
+    e.preventDefault();
+    const checked = (name) => [...e.target.querySelectorAll(`[name=${name}]:checked`)].map((i) => i.value);
+    const ranges = [...periods.children].map((r) => [...r.querySelectorAll("input")].map((i) => i.value)).filter(([a, b]) => a || b);
+    if (ranges.some(([a, b]) => !a || !b)) return say("참여할 수 없는 기간은 시작과 끝을 모두 골라 주세요.", true);
+    const out = await act({
+      action: "profile",
+      profile: {
+        degree: degree.value,
+        status: status.value,
+        expected_graduation: grad.value || null,
+        major: major.value.trim(),
+        interests: checked("interests"),
+        regions: checked("regions"),
+        blocked_types: checked("blocked"),
+        unavailable_periods: ranges.map(([start, end]) => ({ start, end })),
+      },
+    });
+    if (out) profileResult(out.judged.filter((j) => j.before !== j.decision));
+  };
+  sheet("form", el("form", { onsubmit },
+    el("h2", { id: "sheet-title" }, "내 프로필"),
+    el("p", {}, "한 번만 적어 두면 됩니다. 바꾸면 마감 전 공고를 새 조건으로 다시 판단합니다."),
+    el("div", { class: "cols" },
+      el("div", {}, field("pf-degree", "학위 과정", degree)),
+      el("div", {}, field("pf-status", "학적 상태", status)),
+      el("div", {}, field("pf-grad", "졸업 예정 시기", grad)),
+      el("div", {}, field("pf-major", "전공", major))),
+    el("fieldset", {}, el("legend", {}, "관심 활동 유형"), picks("interests", CATEGORIES, p.interests)),
+    el("fieldset", {}, el("legend", {}, "갈 수 있는 지역 (고르지 않으면 제한 없음)"), picks("regions", REGIONS, p.regions)),
+    el("fieldset", {}, el("legend", {}, "추천을 끈 유형"), picks("blocked", CATEGORIES, p.blocked_types)),
+    el("fieldset", {}, el("legend", {}, "참여할 수 없는 기간"), periods, button("기간 추가", () => addPeriod())),
+    el("div", { class: "row" }, el("button", { type: "submit", class: "solid" }, "저장하고 다시 판단"))));
+}
+
+function profileResult(moved) {
+  sheet("form",
+    el("h2", { id: "sheet-title" }, moved.length ? `공고 ${moved.length}건의 판단이 바뀌었습니다` : "판단이 바뀐 공고는 없습니다"),
+    el("p", {}, `저장한 프로필: ${me(S.profile)}`),
+    moved.length > 0 && el("ul", { class: "moved" }, moved.map((j) => el("li", {},
+      el("b", {}, plainTitle(j.title)),
+      el("span", {}, `${DECISION[j.before || "FAILED"]} → ${DECISION[j.decision || "FAILED"]}`)))),
+    el("div", { class: "row" }, button("벽으로 돌아가기", () => $("sheet").close(), "solid")));
+}
+
+// --- 시작 ------------------------------------------------------------------------
+
+$("open-profile").onclick = () => S && profile();
+$("open-inbox").onclick = () => S && inbox();
+$("sheet").addEventListener("click", (e) => e.target === $("sheet") && $("sheet").close());
+$("sheet").addEventListener("close", () => document.body.append($("toast")));
+
+request("/api/state").then(
+  (s) => { S = s; render(); },
+  () => { $("summary").textContent = "공고를 불러오지 못했습니다. 새로 고침해 주세요."; },
+);

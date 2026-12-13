@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -17,9 +18,13 @@ def main() -> int:
     for stream in (sys.stdout, sys.stderr):  # 한글 윈도우(cp949)에 없는 글자 때문에 멈추지 않게
         stream.reconfigure(errors="replace")
 
-    ap = argparse.ArgumentParser(prog="python -m glint", description="GLINT 이벤트 재생과 점검")
+    ap = argparse.ArgumentParser(prog="python -m glint", description="GLINT 화면 실행과 점검")
     ap.add_argument("--judge", help="판정기. 예: stub, glint.judge.deep_agent:build (기본값: 환경 변수 GLINT_JUDGE)")
     sub = ap.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("web", help="화면을 켠다 (브라우저에서 접속)")
+    s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--port", type=int, default=8000)
 
     s = sub.add_parser("play", help="장부를 초기화하고 예제 이벤트를 모두 재생")
     s.add_argument("--events", default=SAMPLE_EVENTS)
@@ -43,6 +48,15 @@ def main() -> int:
         problems = check_data(args.events)
         print("\n".join(problems) or "문제 없음")
         return 1 if problems else 0
+
+    if args.cmd == "web":
+        import uvicorn
+
+        if args.judge:
+            os.environ["GLINT_JUDGE"] = args.judge
+        print(f"브라우저에서 http://localhost:{args.port} 을 여세요. 끄려면 Ctrl+C 를 누릅니다.")
+        uvicorn.run("glint.web:app", host=args.host, port=args.port, log_level="warning")
+        return 0
 
     judge = load_judge(args.judge)
     print(f"판정기: {judge.name}" + (" (임시 규칙 판정기 - 성능 수치로 쓰지 마세요)" if judge.name == "stub" else ""))

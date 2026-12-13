@@ -1,0 +1,14 @@
+# Render 배포 설정. 저장소를 연결하면 main 에 올릴 때마다 자동으로 다시 배포된다.
+# 장부는 접속자별로 임시 저장하며, 서버가 쉬었다 깨면 처음 상태로 돌아간다.
+services:
+  - type: web
+    name: glint
+    runtime: python
+    plan: free
+    region: singapore
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m uvicorn glint.web:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9

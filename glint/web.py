@@ -1,0 +1,321 @@
+"""웹 화면용 서버. 실행: python -m glint web
+
+접속한 사람마다 장부를 따로 만든다. 공개 주소에서 여러 명이 동시에 써도 서로의 프로필과 공고가 섞이지 않는다.
+판단과 기록은 모두 pipeline 과 ledger 가 하고, 여기서는 화면에 필요한 값을 JSON 으로 옮기기만 한다.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import secrets
+import shutil
+import threading
+import time
+from contextlib import contextmanager
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any, Callable, Iterator, Literal, Optional
+
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field
+
+from .judge import load_judge
+from .ledger import Ledger
+from .pipeline import Pipeline
+from .replay import ROOT, SAMPLE_EVENTS, SAMPLE_PROFILE, Replayer
+from .schema import Notice, NoticePayload, Profile
+
+EVENTS = os.environ.get("GLINT_EVENTS", str(SAMPLE_EVENTS))
+PROFILE = os.environ.get("GLINT_PROFILE", str(SAMPLE_PROFILE))
+SESSIONS = Path(os.environ.get("GLINT_SESSIONS", ROOT / "var" / "sessions"))
+WEB = ROOT / "web"
+COOKIE = "glint_sid"
+KEEP_SECONDS = 24 * 3600
+MAX_SESSIONS = 300
+
+app = FastAPI(title="GLINT", docs_url=None, redoc_url=None, openapi_url=None)
+app.add_middleware(GZipMiddleware, minimum_size=1000)
+judge = load_judge()
+
+# 공고는 외부에서 온 글이다. 화면에서 텍스트로만 넣지만, 만약을 위해 다른 곳의 스크립트와 화면도 막아 둔다.
+CSP = "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
+
+@app.middleware("http")
+async def headers(request: Request, call_next: Callable) -> Response:
+    r = await call_next(request)
+    r.headers["Content-Security-Policy"] = CSP
+    r.headers["X-Content-Type-Options"] = "nosniff"
+    r.headers["Referrer-Policy"] = "no-referrer"
+    if request.url.path.startswith("/api/"):
+        r.headers["Cache-Control"] = "no-store"
+    else:
+        r.headers["Cache-Control"] = "public, max-age=604800" if "/fonts/" in request.url.path else "no-cache"
+    return r
+
+
+_locks: dict[str, threading.Lock] = {}
+_guard = threading.Lock()
+_seed: Optional[Path] = None
+
+
+# --- 접속자별 장부 ------------------------------------------------------------------
+
+
+def _sweep() -> None:
+    """하루가 지난 장부와, 한도를 넘긴 만큼의 오래된 장부를 지운다. 지금 쓰는 장부는 건드리지 않는다."""
+    files = sorted((p for p in SESSIONS.glob("*.db") if p != _seed), key=lambda p: p.stat().st_mtime, reverse=True)
+    for i, p in enumerate(files):
+        if i < MAX_SESSIONS and time.time() - p.stat().st_mtime < KEEP_SECONDS:
+            continue
+        lock = _locks.get(p.stem)
+        if lock is None or not lock.locked():
+            p.unlink(missing_ok=True)
+            _locks.pop(p.stem, None)
+
+
+def _seed_ledger() -> Path:
+    """예제 공고를 끝까지 받은 장부. 서버가 켜진 뒤 한 번만 만들고 새 접속자에게 복사해 준다.
+
+    첫 화면부터 포스터가 걸려 있게 하면서, 접속자마다 판정기를 다시 부르지 않기 위한 것이다.
+    """
+    global _seed
+    if _seed is None or not _seed.exists():
+        path = SESSIONS / "seed.db"
+        with Ledger(path) as db:
+            r = Replayer(db, judge)
+            r.reset(EVENTS, PROFILE)
+            for _ in r.play():
+                pass
+        _seed = path
+    return _seed
+
+
+@contextmanager
+def session(request: Request, response: Response) -> Iterator[Ledger]:
+    """접속자의 장부를 연다. 처음 온 사람에게는 예제 공고를 받아 둔 장부를 복사해 준다."""
+    sid = request.cookies.get(COOKIE, "")
+    if not re.fullmatch(r"[0-9a-f]{32}", sid):
+        sid = secrets.token_hex(16)
+        https = "https" in (request.url.scheme, request.headers.get("x-forwarded-proto"))
+        response.set_cookie(COOKIE, sid, max_age=KEEP_SECONDS, httponly=True, samesite="lax", secure=https)
+    path = SESSIONS / f"{sid}.db"
+    with _guard:
+        if not path.exists():
+            SESSIONS.mkdir(parents=True, exist_ok=True)
+            _sweep()
+            shutil.copyfile(_seed_ledger(), path)
+        lock = _locks.setdefault(sid, threading.Lock())
+    with lock, Ledger(path) as db:  # 같은 사람이 버튼을 연달아 눌러도 하나씩 처리한다
+        yield db
+
+
+# --- 화면에 보낼 값 -----------------------------------------------------------------
+
+
+def _original(db: Ledger, n: Notice, used: set[str]) -> list[dict]:
+    """원문 전체를 순서대로 자른 조각. 판단에 쓰인 문장만 used 로 표시한다."""
+    out, pos = [], 0
+    for s in db.spans("notice", n.opp_id, n.version):
+        out += [{"text": n.raw_text[pos : s.start], "used": False}, {"text": s.text, "used": s.span_id in used}]
+        pos = s.end
+    return [x for x in [*out, {"text": n.raw_text[pos:], "used": False}] if x["text"]]
+
+
+def _card(db: Ledger, j: dict, today: date) -> dict:
+    n = db.notice(j["opp_id"])
+    draft = db.latest_draft(n.opp_id)
+    used = {x["span_id"] for x in j["evidence"] if x["source_type"] == "notice" and x["version"] == n.version}
+    similar = db.one("SELECT candidates FROM arrivals WHERE opp_id=? AND match='new'", n.opp_id)["candidates"] or []
+    return {
+        **n.model_dump(mode="json", exclude={"raw_text", "url"}),
+        "url": n.url if n.url and n.url.startswith(("https://", "http://")) else None,
+        "judgment_id": j["judgment_id"],
+        "decision": j["decision"],
+        "reason_code": j["reason_code"],
+        "reason": j["reason"],
+        "alert": j["alert"],
+        "days_left": (n.deadline - today).days if n.deadline else None,
+        # 주최 측 회신이나 FAQ 로 자격이 확인된 공고
+        "confirmed": j["decision"] == "NOTIFY" and any(x["source_type"] != "notice" for x in j["evidence"]),
+        "evidence": [{k: x[k] for k in ("source_type", "role", "quote")} for x in j["evidence"]],
+        "original": _original(db, n, used),
+        "checklist": [{"label": x["label"], "quote": x["evidence"]["quote"]} for x in j["next_action"].get("checklist", [])],
+        "question": j["next_action"].get("question"),
+        "draft": draft and {k: draft[k] for k in ("draft_id", "subject", "body", "status")},
+        "changes": db.version_changes(n.opp_id),
+        "sources": db.sources(n.opp_id),
+        "similar": [db.notice(c).title for c in similar],
+        "timeline": [{k: t[k] for k in ("at", "kind", "code", "text", "detail")} for t in db.timeline(n.opp_id)],
+    }
+
+
+def state(db: Ledger) -> dict:
+    today = datetime.fromisoformat(db.clock).date()
+    r = Replayer(db, judge)
+    total = db.one("SELECT COUNT(*) AS n FROM events WHERE origin='replay'")["n"]
+    left, waiting = len(r.pending()), len(r.waiting_replies())
+    sent = db.one("SELECT 1 AS x FROM drafts WHERE status='sent_simulated'") is not None
+    silent_now = {j["opp_id"] for j in db.current_judgments() if j["decision"] == "SILENT"}
+    return {
+        "clock": db.clock,
+        "judge": judge.name,
+        "replay": {
+            "done": total - left,
+            "total": total,
+            "can_step": left > waiting or (waiting > 0 and sent),
+            "waiting_reply": waiting > 0 and not sent,
+            "only_replies": left == waiting,
+        },
+        "week": db.week_arrivals(),
+        # 알렸다가 지원할 수 없게 된 공고는 조용히 지우지 않고 카드로 남긴다
+        "cards": [
+            _card(db, j, today)
+            for j in db.current_judgments()
+            if j["decision"] != "SILENT" or j["alert"] == "no_longer_available"
+        ],
+        "silent": [
+            {
+                **{k: s[k] for k in ("judgment_id", "opp_id", "title", "source", "original", "reason_code", "reason", "at")},
+                "quotes": [x["quote"] for x in s["evidence"]],
+                "can_restore": s["reason_code"] == "excluded_by_user" and s["opp_id"] in silent_now,
+            }
+            for s in db.silent_log()
+        ],
+        "profile": db.profile()[1].model_dump(mode="json"),
+    }
+
+
+# --- 요청 ------------------------------------------------------------------------
+
+
+class Act(BaseModel):
+    """화면의 버튼 하나. action 마다 필요한 값이 다르다."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["step", "play", "reset", "approve", "reject", "exclude", "restore", "rejudge", "block", "inbox", "profile"]
+    opp_id: Optional[str] = Field(None, max_length=40)
+    draft_id: Optional[int] = None
+    subject: Optional[str] = Field(None, max_length=300)
+    body: Optional[str] = Field(None, max_length=5000)
+    title: Optional[str] = Field(None, max_length=200)
+    text: Optional[str] = Field(None, max_length=20000)
+    profile: Optional[Profile] = None
+
+
+def _notice_id(db: Ledger, a: Act) -> str:
+    if not a.opp_id or db.notice(a.opp_id) is None:
+        raise ValueError("공고를 찾을 수 없습니다")
+    return a.opp_id
+
+
+def _inbox(db: Ledger, p: Pipeline, a: Act) -> None:
+    if not (a.title or "").strip() or not (a.text or "").strip():
+        raise ValueError("공고 제목과 원문을 모두 입력해 주세요")
+    if db.one("SELECT COUNT(*) AS n FROM events WHERE origin='inbox'")["n"] >= 30:
+        raise ValueError("체험판에서는 공고를 30건까지 붙여 넣을 수 있습니다")
+    p.add_to_inbox(NoticePayload(title=a.title.strip(), raw_text=a.text, source="수신함"))
+
+
+def _profile(p: Pipeline, a: Act) -> None:
+    if a.profile is None:
+        raise ValueError("프로필을 입력해 주세요")
+    if any(x.end < x.start for x in a.profile.unavailable_periods):
+        raise ValueError("참여할 수 없는 기간의 끝 날짜가 시작 날짜보다 빠릅니다")
+    p.update_profile(a.profile)
+
+
+def _block(db: Ledger, p: Pipeline, a: Act) -> None:
+    category = db.notice(_notice_id(db, a)).category
+    if not category:
+        raise ValueError("유형이 없는 공고입니다")
+    p.block_type(category, a.opp_id)
+
+
+def _step(r: Replayer) -> None:
+    s = r.step()
+    if s and not s.ok:
+        raise ValueError(f"{s.event_id} {s.note}")
+
+
+@app.get("/api/state")
+def get_state(request: Request, response: Response) -> dict:
+    with session(request, response) as db:
+        return state(db)
+
+
+@app.get("/api/notice/{opp_id}")
+def get_notice(opp_id: str, request: Request, response: Response) -> dict:
+    """공고 하나의 원문과 이력. 불을 켜지 않은 공고를 열어 볼 때 쓴다."""
+    with session(request, response) as db:
+        j = db.current_judgment(opp_id)
+        if j is None:
+            raise HTTPException(404, "공고를 찾을 수 없습니다")
+        return _card(db, j, datetime.fromisoformat(db.clock).date())
+
+
+@app.post("/api/act")
+def act(a: Act, request: Request, response: Response) -> dict:
+    """버튼 하나를 처리하고, 새 화면 값과 판단이 달라진 공고를 함께 돌려준다."""
+    with session(request, response) as db:
+        return _act(db, a)
+
+
+def _act(db: Ledger, a: Act) -> dict:
+    r = Replayer(db, judge)
+    p = r.pipeline
+    run: dict[str, Callable[[], Any]] = {
+        "step": lambda: _step(r),
+        "play": lambda: list(r.play()),
+        "reset": lambda: r.reset(EVENTS, PROFILE),
+        "approve": lambda: p.approve_draft(a.draft_id, a.subject, a.body),
+        "reject": lambda: p.reject_draft(a.draft_id),
+        "exclude": lambda: p.exclude_once(_notice_id(db, a)),
+        "restore": lambda: p.restore(_notice_id(db, a)),
+        "rejudge": lambda: p.rejudge(_notice_id(db, a)),
+        "block": lambda: _block(db, p, a),
+        "inbox": lambda: _inbox(db, p, a),
+        "profile": lambda: _profile(p, a),
+    }
+    last = db.one("SELECT COALESCE(MAX(judgment_id), 0) AS n FROM judgments")["n"] if a.action != "reset" else 0
+    before = {j["opp_id"]: j["decision"] for j in db.current_judgments()}
+    try:
+        run[a.action]()
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    if a.action == "reset":
+        return {"judged": [], "state": state(db)}
+    judged = db.all("SELECT * FROM judgments WHERE judgment_id>? ORDER BY judgment_id", last)
+    return {
+        # 이번 행동으로 새로 내린 판단. before 가 None 이면 처음 보는 공고다
+        "judged": [
+            {
+                "opp_id": j["opp_id"],
+                "title": db.notice(j["opp_id"]).title,
+                "before": before.get(j["opp_id"]),
+                "decision": j["decision"],
+                "reason_code": j["reason_code"],
+                "alert": j["alert"],
+            }
+            for j in judged
+        ],
+        "state": state(db),
+    }
+
+
+@app.get("/healthz")
+def healthz() -> dict:
+    return {"ok": True}
+
+
+@app.get("/", include_in_schema=False)
+def index() -> FileResponse:
+    return FileResponse(WEB / "index.html")
+
+
+app.mount("/static", StaticFiles(directory=WEB), name="static")
