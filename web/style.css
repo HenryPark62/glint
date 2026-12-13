@@ -64,7 +64,8 @@ main { flex: 1; display: flex; flex-direction: column; gap: 36px; padding: 6px v
 .due.soon { color: #ff8a70; }
 .why { margin-top: -8px; color: var(--soft); }
 .why strong { color: var(--light); font-weight: 600; }
-.lit .row { margin: auto -12px 0 0; }
+.lit .row { margin: auto -12px 0 0; gap: 4px 16px; }
+.lit .plain { padding: 0 4px 0 0; }
 #closed:empty { display: none; }
 summary { padding: 10px 0; font-weight: 600; cursor: pointer; }
 
@@ -189,7 +190,6 @@ dialog.form { padding: 32px; }
   .lit:only-child { flex-basis: 100%; }
   .lit .row { margin-right: 0; }
   .lit .solid { flex: 1 0 100%; }
-  .lit .plain { padding: 0 12px 0 0; }
   .wall.empty { min-height: 300px; }
   .shelf-head { display: block; }
   .dim { flex: 0 0 132px; min-height: 148px; }

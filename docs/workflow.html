@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>GLINT 작동 방식</title>
+<!-- README 에 들어가는 docs/workflow.png 의 원본. 고친 뒤 1120x640 크기로 화면을 캡처해 바꿔 넣는다. -->
+<style>
+@font-face { font-family: Pretendard; font-weight: 100 900; src: url(../web/fonts/Pretendard.woff2); }
+@font-face { font-family: Gasoek; src: url(../web/fonts/GasoekOne.woff2); }
+* { box-sizing: border-box; margin: 0; }
+body { position: relative; width: 1120px; height: 640px; background: #191817; color: #f4f2ee; font: 16px/1.45 Pretendard; word-break: keep-all; }
+svg { position: absolute; inset: 0; }
+div { position: absolute; }
+b { display: block; }
+.step { top: 84px; width: 188px; height: 138px; padding: 18px 16px; background: #f4f2ee; color: #191817; }
+.step b, .again b { margin-bottom: 8px; font-size: 21px; font-weight: 800; letter-spacing: -.02em; }
+.step.ai { background: #ffc2da; }
+.out { top: 310px; height: 244px; padding: 18px 16px; }
+.out b { margin-bottom: 10px; font: 400 40px/1.1 Gasoek; }
+.again { left: 36px; top: 310px; width: 188px; height: 244px; padding: 18px 16px; border: 2px solid #f4f2ee; }
+.again p + p { margin-top: 12px; padding-top: 12px; border-top: 1px solid #57524c; }
+.tile { top: 144px; width: 86px; height: 84px; padding: 10px; background: #3a3734; color: #d5d0c8; font-size: 15px; line-height: 1.35; }
+.say { white-space: nowrap; color: #f4f2ee; font-weight: 600; }
+</style>
+</head>
+<body>
+<svg viewBox="0 0 1120 640" fill="none" stroke="#f4f2ee" stroke-width="2.5">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5.500" markerHeight="5.500" orient="auto"><path d="M0 0 10 5 0 10z" fill="#f4f2ee" stroke="none"/></marker></defs>
+  <g marker-end="url(#a)">
+    <path d="M224 153h25"/><path d="M439 153h25"/><path d="M654 153h25"/><path d="M869 153h25"/>
+    <path d="M990 84V52H775v30"/>
+    <path d="M520 222v86"/>
+    <path d="M990 222v86"/><path d="M990 266H775v42"/><path d="M775 266H620v42"/>
+    <path d="M775 554v46H130v-44"/>
+    <path d="M130 310v-86"/>
+  </g>
+</svg>
+
+<div class="step" style="left: 36px"><b>소식 도착</b>학교 공지, 공모전 사이트, 단톡방에서 공고가 옵니다.</div>
+<div class="step" style="left: 251px"><b>원문 저장</b>문장마다 번호를 붙여 원문 그대로 보관합니다.</div>
+<div class="step" style="left: 466px"><b>중복 확인</b>이미 본 공고인지, 내가 제외한 공고인지 봅니다.</div>
+<div class="step ai" style="left: 681px"><b>자격 판단</b>원문을 내 학적, 일정, 지난 기록과 맞춰 봅니다.</div>
+<div class="step" style="left: 896px"><b>근거 확인</b>판단에 쓴 문장이 원문에 정말 있는지 대조합니다.</div>
+
+<div class="say" style="left: 775px; width: 215px; top: 20px; text-align: center">원문에 없으면 한 번 더</div>
+<div class="say" style="right: 612px; top: 254px">같은 공고, 제외한 공고</div>
+<div class="say" style="left: 632px; top: 274px">지원할 수 없음</div>
+<div class="say" style="left: 787px; top: 274px">애매함</div>
+<div class="say" style="left: 1002px; top: 274px">지원 가능</div>
+
+<div class="again"><b>다시 판단할 때</b><p>주최 측 회신이 왔을 때</p><p>공고가 정정됐을 때</p><p>내 프로필을 바꿨을 때</p></div>
+
+<div class="out" style="left: 251px; width: 403px; background: #2a2826"><b>침묵</b>알리지 않고 이유만 적어 둡니다.<br>나중에 다시 열어 볼 수 있습니다.
+  <div class="tile" style="left: 16px">대학원생만 가능</div><div class="tile" style="left: 111px">못 가는 기간과 겹침</div><div class="tile" style="left: 206px">갈 수 없는 지역</div><div class="tile" style="left: 301px">이미 본 공고</div>
+</div>
+<div class="out" style="left: 681px; width: 188px; background: #ff5b36; color: #191817; font-weight: 500"><b>보류</b>주최 측에 보낼 문의 메일을 써 둡니다. 보낼지는 사용자가 정합니다.</div>
+<div class="out" style="left: 896px; width: 188px; background: #2d4bff; font-weight: 500"><b>알림</b>포스터에 불을 켜고 마감일과 준비 목록을 보여 줍니다.</div>
+
+<div class="say" style="left: 251px; top: 569px">메일 발송을 승인하면 회신이 돌아옵니다</div>
+</body>
+</html>

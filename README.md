@@ -1,18 +1,54 @@
-# GLINT ✦
+<div align="center">
+
+<h1>GLINT ✦</h1>
 
 넘치는 공고 속, 내 기회만 반짝.
 
-![맞는 공고 3건만 색깔 포스터로 켜지고, 넘긴 공고 8건은 꺼진 채 아래에 남는 GLINT 첫 화면](docs/screenshot.png)
+[서비스 열어 보기](https://glint-8l41.onrender.com) &nbsp;|&nbsp; [작동 방식](#공고-하나가-처리되는-과정) &nbsp;|&nbsp; [내 컴퓨터에서 실행하기](#내-컴퓨터에서-실행하기)
 
-대학생·대학원생에게 쏟아지는 해커톤·공모전 공고를 대신 읽고, **알릴 것만 알리고(알림), 자격이 불분명하면 문의 초안을 준비하고(보류), 나머지는 이유를 남기고 조용히 넘기는(침묵)** 개인 비서입니다.
+<br>
 
-**바로 보기: https://glint-8l41.onrender.com** (한동안 접속이 없었다면 처음 열릴 때 1분쯤 걸립니다)
+<a href="https://glint-8l41.onrender.com"><img src="docs/screenshot.png" width="880" alt="GLINT 첫 화면. 확인할 공고 3건은 색깔 포스터로 켜져 있고, 넘긴 공고 8건은 이유와 함께 꺼진 채 아래에 놓여 있다."></a>
 
-> 현재 상태(2026-12-13): 장부 · 이벤트 재생 · 사전 차단 · 근거 검증 · 화면까지 동작합니다. 판단은 통합 확인용 **임시 규칙 판정기(stub)** 가 맡고 있으며, Deep Agents 판정 에이전트로 교체할 예정입니다.
+</div>
 
-## 실행 방법
+<br>
 
-Python 3.11 이상이 필요합니다. 아래는 Windows PowerShell 기준입니다.
+학교 공지, 공모전 사이트, 단톡방에는 매주 공고가 쏟아집니다. 막상 열어 보면 대학원생만 되거나, 일정이 겹치거나, 며칠 전에 본 그 공고입니다.
+
+GLINT는 이 공고들을 대신 읽습니다. 지원할 수 있는 공고는 벽에 포스터로 걸고, 자격이 애매하면 주최 측에 보낼 메일을 써 두고, 나머지는 조용히 넘깁니다. 넘긴 공고도 이유와 함께 남아 있어 나중에 열어 볼 수 있습니다.
+
+팀 GLINT가 2026 LangChain Personal Agent Hackathon에 내려고 만들고 있습니다.
+
+## 써 보기
+
+<p>
+<img src="docs/detail.png" width="64%" alt="공고 상세 화면. 원문에서 판단에 쓴 두 문장에 형광펜이 그어져 있다.">
+<img src="docs/mail.png" width="34%" alt="주최 측에 지원 자격을 묻는 메일 초안 화면.">
+</p>
+
+포스터를 누르면 공고 원문이 열리고, 판단에 쓴 문장에 형광펜이 그어져 있습니다. 위 공고는 재학생 대상인데 활동이 졸업한 뒤에 시작합니다. 이럴 때 GLINT는 멋대로 결론 내리지 않고 문의 메일을 써 둡니다. 보낼지 말지는 사용자가 정합니다.
+
+[서비스](https://glint-8l41.onrender.com)에서 이 순서로 눌러 보세요. 한동안 접속이 없었다면 첫 화면이 뜨는 데 1분쯤 걸립니다.
+
+1. 「예비 창업가 실전 프로그램」의 메일 초안을 열고 발송을 승인합니다.
+2. 아래쪽의 ‘주최 측 회신 받기’를 누릅니다. 포스터 설명이 ‘지원 자격이 확인됐습니다’로 바뀌고 준비 목록이 생깁니다.
+3. ‘처음부터 다시 보기’를 누르면 벽이 비고, 공고를 하나씩 받아 볼 수 있습니다.
+4. ‘내 프로필’에서 졸업 예정 시기를 바꿔 보세요. 마감 전 공고를 새 조건으로 다시 판단합니다.
+
+## 공고 하나가 처리되는 과정
+
+<img src="docs/workflow.png" alt="작동 방식. 소식이 도착하면 원문을 저장하고, 중복을 확인하고, 자격을 판단하고, 근거를 확인한다. 이미 본 공고와 지원할 수 없는 공고는 침묵, 애매한 공고는 보류, 지원할 수 있는 공고는 알림이 된다. 주최 측 회신이 오거나 공고가 정정되거나 프로필을 바꾸면 처음부터 다시 판단한다.">
+
+분홍색 칸만 에이전트가 맡고, 나머지는 정해진 규칙대로 움직입니다. 그래서 이미 본 공고에는 모델을 부르지 않습니다.
+
+에이전트는 판단할 때 원문의 어느 문장을 봤는지 함께 내야 합니다. 서버는 그 문장이 정말 원문에 있는지 찾아보고, 없으면 한 번 더 시킵니다. 두 번째에도 못 찾으면 결론을 지어내지 않고 ‘확인하지 못했습니다’라고 보여 줍니다.
+
+지금은 에이전트 자리에 간단한 키워드 규칙이 들어 있습니다. 앞뒤 흐름을 먼저 맞추려고 넣은 것이고, LangChain Deep Agents로 만든 에이전트로 바꿀 예정입니다.
+
+## 내 컴퓨터에서 실행하기
+
+Python 3.11 이상이 필요하고, API 키는 없어도 됩니다.
 
 ```powershell
 py -3.11 -m venv .venv
@@ -20,62 +56,42 @@ py -3.11 -m venv .venv
 .venv\Scripts\python -m glint web
 ```
 
-브라우저에서 http://localhost:8000 을 엽니다. API 키 없이 실행됩니다. macOS·Linux 에서는 `python3.11 -m venv .venv` 로 만들고 `.venv\Scripts\python` 대신 `.venv/bin/python` 을 쓰세요.
+브라우저에서 http://localhost:8000 을 엽니다. macOS나 Linux에서는 `python3.11 -m venv .venv`로 만들고, `.venv\Scripts\python` 대신 `.venv/bin/python`을 쓰면 됩니다.
 
-### 3분 둘러보기
-
-1. 첫 화면에는 한 주 동안 온 공고 12건을 처리한 결과가 걸려 있습니다. 지원할 만하거나 확인이 필요한 공고만 **색깔 포스터로 켜지고**, 나머지는 아래에 **꺼진 채** 이유와 함께 남습니다.
-2. 「예비 창업가 실전 프로그램」 포스터를 누르면 공고 원문이 열리고, 판단에 쓴 문장에 형광펜이 칠해져 있습니다. 「재학생 대상」인데 활동 기간이 졸업 이후라 보류한 공고입니다.
-3. **메일 초안 보기 → 발송 승인**을 누른 뒤 아래쪽 **주최 측 회신 받기**를 누르면, 같은 포스터가 **지원 자격이 확인됐습니다**로 바뀌고 준비 목록이 생깁니다.
-4. **처음부터 다시 보기 → 다음 공고 받기**를 누르면 공고가 하나씩 도착합니다. 세 번째 공고까지 받은 뒤 **내 프로필**에서 졸업 예정 시기를 2027년 8월로 바꾸면 보류였던 공고가 알림으로 바뀝니다.
-
-### 명령줄
+코드를 고쳤다면 아래 명령으로 확인합니다.
 
 ```powershell
-.venv\Scripts\python -m glint scenarios     # 시연 시나리오 1-8 을 처음부터 실행해 통과 여부 확인
-.venv\Scripts\python -m glint eval          # 기대 결과와 비교: 전체 일치 · 오알림 · 누락 건수
-.venv\Scripts\python -m glint check-data data\events.sample.jsonl   # 공고 데이터 점검
 .venv\Scripts\python -m pytest              # 자동 테스트
+.venv\Scripts\python -m glint scenarios     # 시연 시나리오 8개
+.venv\Scripts\python -m glint eval          # 예제 공고의 기대 결과와 비교
+.venv\Scripts\python -m glint check-data data\events.sample.jsonl   # 공고 데이터 형식 점검
 ```
 
-## 처리 흐름
+다른 공고로 돌려 보려면 환경 변수 `GLINT_EVENTS`와 `GLINT_PROFILE`에 파일 경로를 넣습니다. Render에 새로 올릴 때는 New, Blueprint에서 이 저장소를 고르면 `render.yaml` 설정대로 배포됩니다.
 
-```
-이벤트(예제 재생 / 수신함)
-  → 장부 저장      원문을 버전과 함께 보관하고 문장마다 위치(span_id)를 붙임
-  → 사전 차단      바뀐 내용 없는 중복, 제외한 공고, 추천을 끈 유형 → LLM 호출 없이 침묵
-  → 판정기         읽기 전용 도구로 원문·프로필·이력·FAQ·회신을 확인하고 판단과 근거를 제안
-  → 근거 검증      인용한 문장이 해당 버전 원문에 실제로 있는지 대조. 실패하면 사유를 알려 주고 한 번 더 시도
-  → 결과 확정      알림 / 보류 / 침묵을 장부에 기록하고 화면에 표시. 끝내 검증하지 못하면 「확인 불가」
-  → 사용자 행동    승인 · 보내지 않기 · 제외 · 유형 끄기 → 장부에 기록하고 이후 판단에 반영
-```
+## 코드 구성
 
-| 경로 | 내용 |
+| 위치 | 하는 일 |
 |---|---|
-| `web/` | 화면(포스터 벽 · 공고 상세 · 침묵 기록 · 프로필). 빌드 과정 없는 HTML·CSS·JavaScript |
-| `glint/web.py` | 화면용 서버. 접속자마다 장부를 따로 둠 |
-| `glint/ledger.py` | 장부(SQLite)와 판정기용 읽기 전용 도구 |
-| `glint/replay.py` | 이벤트 재생기와 시연 시계 |
-| `glint/dedup.py`, `normalize.py` | 활동 단위 중복 판별, 주요 변경 감지, 날짜·자격 문장 추출 |
-| `glint/pipeline.py`, `verify.py` | 처리 흐름, 서버 근거 검증 |
-| `glint/judge/` | 판정기 연결부와 임시 판정기 |
-| `data/` | 예제 공고 14건과 프로필. **모두 지어낸 공고**이며 실제 기관과 관계없습니다 |
-| `docs/` | 팀 내부 연동 규격 |
+| `web/` | 화면 |
+| `glint/web.py` | 화면에 데이터를 주는 서버. 접속한 사람마다 기록을 따로 둡니다 |
+| `glint/pipeline.py` | 위 그림의 전체 흐름 |
+| `glint/ledger.py` | 공고 원문, 판단, 사용자 행동을 쌓는 SQLite 기록 |
+| `glint/dedup.py`, `normalize.py` | 중복 확인, 원문에서 날짜와 자격 문장 찾기 |
+| `glint/judge/` | 에이전트를 끼우는 자리 |
+| `glint/verify.py` | 근거 확인 |
+| `glint/replay.py` | 예제 공고를 시간 순서대로 흘려보내기 |
+| `data/` | 예제 공고와 프로필 |
+| `docs/` | 팀에서 쓰는 데이터 형식 문서와 README 그림 |
 
-화면의 장부는 접속자별로 `var/sessions/` 에, `play` 명령의 장부는 `var/ledger.db` 에 생깁니다. 다른 데이터로 실행하려면 환경 변수 `GLINT_EVENTS`, `GLINT_PROFILE` 에 경로를 지정하세요.
+## 아직 못 하는 것
 
-## 웹 배포
+- 공고를 직접 수집하지 않습니다. 예제 공고를 받거나 원문을 붙여 넣어야 합니다. 예제는 모두 지어낸 공고입니다.
+- 메일은 실제로 나가지 않고, 주최 측 회신도 미리 준비한 것입니다.
+- 키워드 규칙이 판단하는 동안은 예제와 비슷한 문장만 알아봅니다. 이 상태의 일치 건수를 성능으로 볼 수는 없습니다.
+- 같은 활동이라도 한글 이름과 영어 이름으로 따로 올라오면 다른 공고로 봅니다.
+- 이미지 포스터와 PDF는 읽지 못합니다.
 
-`render.yaml` 에 [Render](https://render.com) 설정이 들어 있습니다. Render 에서 **New → Blueprint** 로 이 저장소를 고르면 그대로 배포되고, 이후 `main` 에 올릴 때마다 다시 배포됩니다. 무료 요금제는 15분 동안 접속이 없으면 서버가 쉬므로 첫 접속에 1분쯤 걸리고, 그때 접속자별 장부는 지워집니다.
+## 글꼴
 
-## 알려진 한계
-
-- 메일 발송과 주최 측 회신은 시뮬레이션입니다. 지원서는 자동으로 제출하지 않습니다.
-- 실시간 수집은 하지 않습니다. 예제 이벤트를 재생하거나 원문을 직접 붙여 넣습니다.
-- 임시 판정기는 키워드 규칙이라 예제 수준의 문장만 판단합니다. 이 판정기로 낸 일치 건수는 성능 지표가 아닙니다.
-- 중복 판별은 활동명 표기가 크게 다르면(예: 한글명과 영문명) 같은 활동으로 묶지 못하고 따로 보여 줍니다.
-- 이미지 포스터와 PDF 는 아직 읽지 못합니다.
-
-## 사용한 글꼴
-
-[Pretendard](https://github.com/orioncactus/pretendard), [Gasoek One](https://github.com/JAMO-TYPEFACE/Gasoek), [Black Han Sans](https://github.com/zesstype/Black-Han-Sans), [Bagel Fat One](https://github.com/JAMO-TYPEFACE/BagelFat). 모두 SIL Open Font License 1.1 이며 전문은 `web/fonts/` 에 있습니다.
+[Pretendard](https://github.com/orioncactus/pretendard), [Gasoek One](https://github.com/JAMO-TYPEFACE/Gasoek), [Black Han Sans](https://github.com/zesstype/Black-Han-Sans), [Bagel Fat One](https://github.com/JAMO-TYPEFACE/BagelFat)을 썼습니다. 모두 SIL Open Font License 1.1이고 전문은 `web/fonts/`에 있습니다.
