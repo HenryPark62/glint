@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>GLINT ✦</title>
-<meta name="description" content="쏟아지는 공모전·해커톤 공고를 대신 읽고, 내가 지원할 수 있는 것만 보여 주는 개인 비서">
+<meta name="description" content="쏟아지는 공모전·해커톤 공고를 대신 읽고, 내가 지원할 수 있는 것만 보여 주는 개인 Agent">
 <meta name="theme-color" content="#191817">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="preload" href="/static/fonts/Pretendard.woff2" as="font" type="font/woff2" crossorigin>
@@ -15,7 +15,7 @@
   <div class="brand">GLINT ✦</div>
   <h1 id="summary">공고를 불러오고 있습니다</h1>
   <button type="button" class="plain" id="open-profile">내 프로필</button>
-  <a class="solid to-agent" href="#agent">비서</a>
+  <a class="solid to-agent" href="#agent">Agent</a>
 </header>
 
 <main>
@@ -25,8 +25,8 @@
 </main>
 
 <aside id="agent" class="agent" aria-labelledby="agent-title">
-  <h2 id="agent-title">비서</h2>
-  <ol id="feed" class="feed" tabindex="0" aria-label="비서가 한 일"></ol>
+  <h2 id="agent-title">Agent</h2>
+  <ol id="feed" class="feed" tabindex="0" aria-label="Agent가 한 일"></ol>
   <div id="asks" class="asks" aria-label="결정할 일"></div>
   <form id="composer" class="composer">
     <label for="paste">공고 확인 맡기기</label>

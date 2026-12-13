@@ -83,7 +83,7 @@ async function act(body, done) {
   if (busy) return null;
   busy = true;
   document.body.classList.add("busy");
-  // 에이전트가 원문을 읽는 데 시간이 걸리면 비서 칸에 알려 준다. 금방 끝나면 깜빡이지 않게 보여 주지 않는다
+  // Agent 가 원문을 읽는 데 시간이 걸리면 Agent 칸에 알려 준다. 금방 끝나면 깜빡이지 않게 보여 주지 않는다
   const reading = el("li", { class: "reading" }, el("p", {}, "공고를 읽고 있습니다"));
   const slow = setTimeout(() => { $("feed").append(reading); reading.scrollIntoView({ block: "nearest" }); }, 400);
   try {
@@ -216,10 +216,10 @@ function renderShelf() {
   ] : []));
 }
 
-// --- 비서 칸 ----------------------------------------------------------------------
-// 에이전트가 들어올 자리. 지금은 장부에 남은 판단과 사용자의 행동을 시간 순으로 보여 준다.
+// --- Agent 칸 ----------------------------------------------------------------------
+// Deep Agents 가 들어올 자리. 지금은 장부에 남은 판단과 사용자의 행동을 시간 순으로 보여 준다.
 
-/** 비서가 남긴 판단 하나를 한 줄로. */
+/** Agent 가 남긴 판단 하나를 한 줄로. */
 function did(f) {
   if (f.code === "SILENT") return f.alert === "no_longer_available" ? "이제 지원할 수 없습니다" : `넘김: ${WHY[f.reason_code] || "알릴 필요가 없음"}`;
   if (f.code === "FAILED") return "근거를 확인하지 못했습니다";

@@ -364,7 +364,7 @@ class Ledger:
         )
 
     def feed(self, limit: int = 40) -> list[dict]:
-        """비서가 한 일과 사용자가 한 일을 시간 순으로. 화면의 비서 칸에 쓴다. kind 는 judgment / action / reminder."""
+        """Agent 가 한 일과 사용자가 한 일을 시간 순으로. 화면의 Agent 칸에 쓴다. kind 는 judgment / action / reminder."""
         # 기록 시각은 초 단위라 같은 초에 생긴 일은 마감 알림, 사용자 행동, 그에 따른 판단 순으로 놓는다
         rows = self.all(
             "SELECT j.at, j.recorded_at AS r, 2 AS k, j.judgment_id AS n, 'judgment' AS kind, j.event_id, e.type AS trigger, j.opp_id, "

@@ -85,7 +85,7 @@ summary { padding: 10px 0; font-weight: 600; cursor: pointer; }
 .dim b { font-size: 15px; }
 .dim:hover { background: #353230; color: var(--light); }
 
-/* 비서 칸. 에이전트가 들어올 자리 */
+/* Agent 칸 */
 .agent { display: flex; flex-direction: column; background: #262422; }
 .agent h2 { padding: 20px 24px 12px; font-size: 17px; font-weight: 700; }
 .feed { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 18px; padding: 4px 24px 20px; scrollbar-width: thin; scrollbar-color: #57524d transparent; }
