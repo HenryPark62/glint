@@ -1,0 +1,85 @@
+"""명령줄 도구. `python -m glint --help`"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from .evaluate import check_data, evaluate
+from .judge import load_judge
+from .ledger import Ledger
+from .replay import DEFAULT_DB, SAMPLE_EVENTS, SAMPLE_PROFILE, Replayer, dump_json
+from .scenarios import run_scenarios
+
+
+def main() -> int:
+    for stream in (sys.stdout, sys.stderr):  # 한글 윈도우(cp949)에 없는 글자 때문에 멈추지 않게
+        stream.reconfigure(errors="replace")
+
+    ap = argparse.ArgumentParser(prog="python -m glint", description="GLINT 이벤트 재생과 점검")
+    ap.add_argument("--judge", help="판정기. 예: stub, glint.judge.deep_agent:build (기본값: 환경 변수 GLINT_JUDGE)")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("play", help="장부를 초기화하고 예제 이벤트를 모두 재생")
+    s.add_argument("--events", default=SAMPLE_EVENTS)
+    s.add_argument("--profile", default=SAMPLE_PROFILE)
+    s.add_argument("--db", default=DEFAULT_DB)
+
+    sub.add_parser("scenarios", help="시연 시나리오 1-8 통과 여부 점검")
+
+    s = sub.add_parser("eval", help="기대 결과와 판정 비교")
+    s.add_argument("--events", default=SAMPLE_EVENTS)
+    s.add_argument("--expected", default=SAMPLE_EVENTS.with_name("events.sample.expected.jsonl"))
+    s.add_argument("--profile", default=SAMPLE_PROFILE)
+    s.add_argument("--out", type=Path, help="결과를 JSON 으로 저장할 경로")
+
+    s = sub.add_parser("check-data", help="공고 데이터 파일 점검")
+    s.add_argument("events")
+
+    args = ap.parse_args()
+
+    if args.cmd == "check-data":
+        problems = check_data(args.events)
+        print("\n".join(problems) or "문제 없음")
+        return 1 if problems else 0
+
+    judge = load_judge(args.judge)
+    print(f"판정기: {judge.name}" + (" (임시 규칙 판정기 - 성능 수치로 쓰지 마세요)" if judge.name == "stub" else ""))
+
+    if args.cmd == "play":
+        with Ledger(args.db) as db:
+            r = Replayer(db, judge)
+            r.reset(args.events, args.profile)
+            failed = 0
+            for step in r.play():
+                failed += not step.ok
+                print(f"{step.event_id}  {step.type:<16} {step.note}")
+            for e in r.waiting_replies():
+                print(f"{e.event_id}  {e.type.value:<16} 대기 중 - 문의를 승인하면 도착합니다")
+        return 1 if failed else 0
+
+    if args.cmd == "scenarios":
+        checks = run_scenarios(judge)
+        for c in checks:
+            print(f"{'통과' if c.ok else '실패'}  {c.scenario} [{c.priority}] {c.what}\n        {c.detail}")
+        print(f"\n{sum(c.ok for c in checks)}/{len(checks)} 통과")
+        return 0 if all(c.ok for c in checks) else 1
+
+    res = evaluate(judge, args.events, args.expected, args.profile)
+    for x in res["rows"]:
+        print(f"{'일치' if x['match'] else '다름'}  {x['event_id']}  기대 {x['expected']:<7} 실제 {x['actual']:<7} {x['reason']}")
+    print(
+        f"\n전체 일치 {res['matched']}/{res['total']} · "
+        f"침묵 대상 중 오알림 {res['false_alert']}/{res['silent_total']} · "
+        f"알림·보류 대상 중 누락 {res['missed']}/{res['shown_total']}"
+    )
+    if args.out:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(dump_json(res), encoding="utf-8")
+        print(f"저장: {args.out}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

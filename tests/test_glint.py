@@ -1,0 +1,394 @@
+import json
+import sqlite3
+import unicodedata
+from datetime import date
+
+import pytest
+
+from glint.dedup import match_activity
+from glint.evaluate import check_data
+from glint.judge import JudgeRun
+from glint.judge.stub import RuleStubJudge
+from glint.ledger import Ledger, LedgerReader
+from glint.normalize import clean_text, extract_deadline, extract_period, make_spans
+from glint.pipeline import MAX_ATTEMPTS, NotReady
+from glint.replay import SAMPLE_EVENTS, SAMPLE_PROFILE, Replayer, load_events, load_profile
+from glint.scenarios import run_scenarios
+from glint.schema import Event, Notice, NoticePayload, Profile
+
+REF = date(2026, 12, 14)
+
+
+@pytest.fixture
+def make(tmp_path):
+    """이벤트 목록과 판정기로 재생기를 만든다."""
+    opened = []
+
+    def _make(events=None, judge=None, **profile):
+        path = SAMPLE_EVENTS
+        if events is not None:
+            path = tmp_path / f"events{len(opened)}.jsonl"
+            path.write_text("\n".join(json.dumps(e, ensure_ascii=False) for e in events), encoding="utf-8")
+        db = Ledger(tmp_path / f"ledger{len(opened)}.db")
+        opened.append(db)
+        r = Replayer(db, judge or RuleStubJudge())
+        r.reset(path, load_profile(SAMPLE_PROFILE).model_copy(update=profile))
+        return r
+
+    yield _make
+    for db in opened:
+        db.close()
+
+
+def notice_event(eid, elig="지원 자격: 국내 대학생 (졸업 예정자 포함)", deadline="2026년 12월 28일", source="학교 공지",
+                 title="2027 테스트 해커톤", at="2026-12-14T09:00", category="해커톤", extra="", type_="new_notice"):
+    raw = f"{title}\n{elig}\n접수 마감: {deadline}\n대회 기간: 2027년 1월 9일 ~ 10일\n장소: 서울\n제출 서류: 참가 신청서\n{extra}"
+    return {"event_id": eid, "type": type_, "at": at,
+            "payload": {"title": title, "host": "가상대", "category": category, "source": source, "raw_text": raw}}
+
+
+def play_all(r):
+    return list(r.play())
+
+
+def judgment(r, event_id):
+    return r.db.one("SELECT * FROM judgments WHERE event_id=? ORDER BY judgment_id DESC LIMIT 1", event_id)
+
+
+# --- 정규화 ---------------------------------------------------------------------
+
+
+def test_spans_point_at_exact_source_text():
+    raw = clean_text(unicodedata.normalize("NFD", "★ 모집 ★\r\n\r\n  대상: 재학생 입니다. 마감은 2026. 12. 28. 입니다!  문의 주세요 🔥\r\n---\r\n장소: 서울"))
+    spans = make_spans(raw)
+    assert [s.text for s in spans] == [
+        "★ 모집 ★", "대상: 재학생 입니다.", "마감은 2026. 12. 28. 입니다!", "문의 주세요 🔥", "장소: 서울",
+    ]
+    assert all(raw[s.start:s.end] == s.text for s in spans)
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("접수 마감: 2026년 12월 28일 18:00", date(2026, 12, 28)),
+    ("접수 기간 : ~ 2026. 12. 28.(월) 18시까지", date(2026, 12, 28)),
+    ("접수 마감 12/28", date(2026, 12, 28)),
+    ("모집 기간: 2026-12-14 ~ 2027-01-15", date(2027, 1, 15)),
+    ("모집 기간: 12월 20일 ~ 1월 5일", date(2027, 1, 5)),
+    ("1월 8일까지 신청이고 3월~6월 활동이에요", date(2027, 1, 8)),
+    ("접수 마감: 2026년 12월 22일 (기존 12월 28일에서 변경)", date(2026, 12, 22)),
+    ("신청 마감 : '26.12.28", date(2026, 12, 28)),
+    ("지원기간 26.12.14~27.01.08", date(2027, 1, 8)),
+    ("총 상금 3.5억 / 접수 ~ 12.28 까지", date(2026, 12, 28)),
+    ("상시 모집 (선착순 마감)", None),
+    ("결과 발표: 2027년 1월 3일까지 개별 안내", None),
+])
+def test_deadline(text, expected):
+    assert extract_deadline(make_spans(text), REF) == expected
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("활동 기간: 2027년 3월 ~ 6월", (date(2027, 3, 1), date(2027, 6, 30))),
+    ("대회 기간: 2027년 1월 9일 ~ 1월 10일 (1박 2일)", (date(2027, 1, 9), date(2027, 1, 10))),
+    ("대회 일시: 2027년 1월 29일 ~ 30일", (date(2027, 1, 29), date(2027, 1, 30))),
+    ("교육 기간 '27.1.4 ~ 2.26 (8주)", (date(2027, 1, 4), date(2027, 2, 26))),
+    ("활동 기간: 2026.12 ~ 2027.02", (date(2026, 12, 1), date(2027, 2, 28))),
+])
+def test_period(text, expected):
+    p = extract_period(make_spans(text), REF)
+    assert (p.start, p.end) == expected
+
+
+# --- 중복 판별 --------------------------------------------------------------------
+
+
+def _n(title, host="가상대", deadline=date(2026, 12, 28)):
+    return Notice(opp_id="x", version=1, title=title, host=host, source="s", raw_text="", deadline=deadline)
+
+
+@pytest.mark.parametrize("a, b, expected", [
+    (_n("2027 AI 해커톤"), _n("[정정] 2027년 AI 해커톤 참가자 모집 (~12/28)"), "same"),
+    (_n("2027 AI 해커톤"), _n("2027 AI 해커톤", deadline=date(2026, 12, 20)), "same"),  # 마감만 달라도 같은 활동
+    (_n("AI 해커톤 3기"), _n("AI 해커톤 4기"), "different"),
+    (_n("2026 AI 해커톤"), _n("2027 AI 해커톤"), "different"),
+    (_n("AI 해커톤 3기"), _n("AI 해커톤", host=None), "same"),  # 빠진 항목은 마감일로 보조 확인
+    (_n("AI 해커톤 3기"), _n("AI 해커톤", host=None, deadline=None), "candidate"),
+    (_n("AI 해커톤"), _n("AI 해커톤", host="다른재단", deadline=date(2027, 2, 1)), "candidate"),
+    (_n("AI 해커톤"), _n("해양 모빌리티 아이디어톤"), "different"),
+])
+def test_match_activity(a, b, expected):
+    assert match_activity(a, b) == expected
+    assert match_activity(b, a) == expected
+
+
+def test_event_type_label_is_not_used_to_detect_duplicates(make):
+    """repost·correction 이라는 표시를 지워도 결과가 같아야 시스템이 스스로 판별한 것이다."""
+    events = [e.model_dump(mode="json") for e in load_events(SAMPLE_EVENTS)]
+    blind = [{**e, "type": "new_notice"} if e["type"] in ("repost", "correction") else e for e in events]
+    a, b = make(events), make(blind)
+    assert [s.note for s in play_all(a)] == [s.note for s in play_all(b)]
+
+
+def test_same_source_reverting_the_deadline_is_a_change_not_a_stale_repost(make):
+    r = make([
+        notice_event("A"),
+        notice_event("B", deadline="2026년 12월 22일"),
+        notice_event("C", deadline="2026년 12월 28일", source="링커리어"),
+        notice_event("D", deadline="2026년 12월 28일"),
+    ])
+    play_all(r)
+    matches = {a["event_id"]: a["match"] for a in r.db.all("SELECT event_id, match FROM arrivals")}
+    assert matches == {"A": "new", "B": "changed", "C": "stale_repost", "D": "changed"}
+
+
+def test_repost_that_adds_missing_eligibility_triggers_a_new_judgment(make):
+    r = make([notice_event("A", elig="많은 관심 바랍니다"), notice_event("B", source="링커리어")])
+    play_all(r)
+    assert judgment(r, "A")["decision"] == "HOLD"
+    assert judgment(r, "B")["decision"] == "NOTIFY"
+
+
+# --- 근거 검증과 실패 처리 -----------------------------------------------------------
+
+
+class Tampering:
+    """임시 판정기의 결과를 바꿔 거짓 근거를 흉내 낸다."""
+
+    name = "tampering"
+
+    def __init__(self, tamper, times=99):
+        self.tamper, self.times, self.feedback = tamper, times, []
+
+    def judge(self, ctx, reader, feedback):
+        self.feedback.append(feedback)
+        run = RuleStubJudge().judge(ctx, reader, feedback)
+        if len(self.feedback) <= self.times:
+            self.tamper(run.result)
+        return run
+
+
+def _set(field, value):
+    return lambda res: setattr(res.evidence[0], field, value)
+
+
+@pytest.mark.parametrize("tamper", [
+    _set("span_id", "s99"),
+    _set("quote", "누구나 지원 가능합니다"),
+    _set("quote", "  "),
+    _set("version", 7),
+    _set("source_id", "OPP-999"),
+    _set("source_type", "organizer_reply"),
+    lambda res: res.evidence.clear(),
+    lambda res: setattr(res.next_action, "checklist", []),
+    lambda res: setattr(res.next_action.checklist[0].evidence, "span_id", "s99"),
+])
+def test_unverifiable_result_is_never_shown_as_a_decision(make, tamper):
+    r = make([notice_event("A")], judge=Tampering(tamper))
+    play_all(r)
+    j = judgment(r, "A")
+    assert (j["status"], j["decision"], j["verified"], j["alert"]) == ("unverified", None, 0, None)
+    attempts = r.db.all("SELECT * FROM attempts")
+    assert len(attempts) == MAX_ATTEMPTS and all(a["errors"] and not a["ok"] for a in attempts)
+
+
+def test_retry_gets_the_reason_and_can_recover(make):
+    judge = Tampering(_set("quote", "누구나 지원 가능합니다"), times=1)
+    r = make([notice_event("A")], judge=judge)
+    play_all(r)
+    assert judge.feedback[0] == [] and "누구나 지원 가능합니다" in judge.feedback[1][0]
+    j = judgment(r, "A")
+    assert j["decision"] == "NOTIFY"
+    assert j["evidence"][0]["quote"] == "지원 자격: 국내 대학생 (졸업 예정자 포함)"
+
+
+def test_judge_crash_is_recorded_and_replay_continues(make):
+    class Flaky(RuleStubJudge):
+        def judge(self, ctx, reader, feedback):
+            if ctx.opp_id == "OPP-001":
+                raise TimeoutError("API 응답 없음")
+            return super().judge(ctx, reader, feedback)
+
+    r = make([notice_event("A"), notice_event("B", title="다른 대회 아이디어톤")], judge=Flaky())
+    play_all(r)
+    assert judgment(r, "A")["status"] == "error"
+    assert "API 응답 없음" in r.db.one("SELECT errors FROM attempts")["errors"][0]
+    assert judgment(r, "B")["decision"] == "NOTIFY"
+
+
+def test_reader_cannot_write_and_wraps_every_tool(make):
+    r = make([notice_event("A")])
+    play_all(r)
+    with Ledger(r.db.path, readonly=True) as ro, pytest.raises(sqlite3.OperationalError):
+        ro.conn.execute("DELETE FROM judgments")
+    reader = LedgerReader(r.db.path)
+    assert [t.__name__ for t in reader.tools()] == ["read_notice", "get_profile", "get_history", "read_faq", "read_reply"]
+    assert reader.read_notice("OPP-001", 1)["spans"][1]["span_id"] == "s02"
+    assert "error" in reader.read_notice("OPP-001", 9)
+    json.dumps([reader.get_profile(), reader.get_history("OPP-001"), reader.read_faq("OPP-001"), reader.read_reply("OPP-001")])
+
+
+def test_bad_event_is_marked_failed_and_does_not_block_the_rest(make):
+    bad = notice_event("A")
+    bad["payload"]["raw_text"] = "   "
+    r = make([bad, notice_event("B")])
+    steps = play_all(r)
+    assert [s.ok for s in steps] == [False, True]
+    assert r.db.one("SELECT status FROM events WHERE event_id='A'")["status"] == "failed"
+
+
+# --- 사용자 행동 --------------------------------------------------------------------
+
+UNCLEAR = "지원 자격: 국내 대학교 재학생"
+
+
+def hold_event(eid, deadline="2026년 12월 28일", **kw):
+    e = notice_event(eid, elig=UNCLEAR, deadline=deadline, **kw)
+    e["payload"]["raw_text"] = e["payload"]["raw_text"].replace("2027년 1월 9일 ~ 10일", "2027년 3월 ~ 6월")
+    return e
+
+
+def test_declined_inquiry_is_not_pushed_again(make):
+    r = make([hold_event("A"), hold_event("B", deadline="2026년 12월 22일")])
+    r.step()
+    r.pipeline.reject_draft(r.db.latest_draft("OPP-001")["draft_id"])
+    r.step()
+    j = judgment(r, "B")
+    assert (j["decision"], j["alert"]) == ("HOLD", None)
+    assert r.db.latest_draft("OPP-001")["status"] == "rejected"
+
+
+def test_reply_waits_for_approval(make):
+    reply = {"event_id": "R", "type": "organizer_reply", "at": "2026-12-15T09:00",
+             "payload": {"in_reply_to": "A", "raw_text": "졸업 예정자는 참여가 불가합니다."}}
+    r = make([hold_event("A"), reply])
+    assert [s.event_id for s in play_all(r)] == ["A"]
+    with pytest.raises(NotReady):
+        r.pipeline.process(Event(**reply))
+    draft = r.db.latest_draft("OPP-001")
+    r.pipeline.approve_draft(draft["draft_id"], body="고친 문구")
+    assert r.db.latest_draft("OPP-001")["body"] == "고친 문구"
+    with pytest.raises(ValueError):
+        r.pipeline.approve_draft(draft["draft_id"])
+    assert [s.event_id for s in play_all(r)] == ["R"]
+    j = judgment(r, "R")
+    assert (j["decision"], j["reason_code"], j["alert"]) == ("SILENT", "ineligible", "no_longer_available")
+
+
+def test_excluded_notice_stays_silent_until_restored(make):
+    r = make([notice_event("A"), notice_event("B", deadline="2026년 12월 22일"), notice_event("C", title="다른 대회 아이디어톤")])
+    r.step()
+    r.pipeline.exclude_once("OPP-001")
+    play_all(r)
+    assert judgment(r, "B")["reason_code"] == "excluded_by_user"
+    assert judgment(r, "C")["decision"] == "NOTIFY"  # 같은 유형의 다른 공고는 그대로 알린다
+    r.pipeline.restore("OPP-001")
+    assert r.db.current_judgment("OPP-001")["decision"] == "NOTIFY"
+
+
+def test_already_notified_notice_that_becomes_ineligible_is_alerted(make):
+    r = make([notice_event("A"), notice_event("B", elig="지원 자격: 대학원생만 지원 가능")])
+    play_all(r)
+    j = judgment(r, "B")
+    assert (j["previous_decision"], j["decision"], j["alert"]) == ("NOTIFY", "SILENT", "no_longer_available")
+
+
+def test_block_type_only_touches_that_type_and_can_be_undone(make):
+    r = make([notice_event("A"), notice_event("B", title="가상 창업 캠프", category="창업")])
+    play_all(r)
+    calls = r.db.one("SELECT COUNT(*) AS n FROM attempts")["n"]
+    r.pipeline.block_type("해커톤", "OPP-001")
+    assert r.db.current_judgment("OPP-001")["reason_code"] == "type_blocked"
+    assert r.db.current_judgment("OPP-002")["decision"] == "NOTIFY"
+    assert r.db.one("SELECT COUNT(*) AS n FROM attempts")["n"] == calls
+    _, p = r.db.profile()
+    r.pipeline.update_profile(p.model_copy(update={"blocked_types": []}))
+    assert r.db.current_judgment("OPP-001")["decision"] == "NOTIFY"
+
+
+def test_profile_change_skips_closed_notices(make):
+    r = make([notice_event("A", deadline="2026년 12월 15일"),
+              notice_event("B", title="다른 대회 아이디어톤", at="2026-12-17T09:00")])
+    play_all(r)
+    _, p = r.db.profile()
+    r.pipeline.update_profile(p.model_copy(update={"expected_graduation": "2028-02"}))
+    rejudged = r.db.all("SELECT opp_id FROM judgments WHERE event_id LIKE 'USER-%'")
+    assert [x["opp_id"] for x in rejudged] == ["OPP-002"]
+
+
+def test_missing_graduation_date_asks_the_user_instead_of_the_host(make):
+    r = make([hold_event("A")], expected_graduation=None)
+    play_all(r)
+    assert judgment(r, "A")["next_action"]["type"] == "ask_user"
+    assert r.db.latest_draft("OPP-001") is None
+
+
+def test_inbox_goes_through_the_same_flow(make):
+    r = make([notice_event("A")])
+    play_all(r)
+    r.pipeline.add_to_inbox(NoticePayload(**notice_event("x", source="수신함")["payload"]))
+    assert judgment(r, "INBOX-001")["reason_code"] == "duplicate"
+
+
+def test_deadline_reminder_is_sent_once(make):
+    tick = {"type": "deadline_tick", "payload": {}}
+    r = make([notice_event("A"), {**tick, "event_id": "T1", "at": "2026-12-26T09:00"}, {**tick, "event_id": "T2", "at": "2026-12-27T09:00"}])
+    play_all(r)
+    assert [x["event_id"] for x in r.db.all("SELECT event_id FROM reminders")] == ["T1"]
+
+
+# --- 시나리오와 재현성 ----------------------------------------------------------------
+
+
+def test_planned_scenarios():
+    failed = [f"{c.scenario}: {c.detail}" for c in run_scenarios(RuleStubJudge()) if not c.ok]
+    assert not failed
+
+
+@pytest.mark.parametrize("elig, degree, status, expected", [
+    ("학부 재학생만 지원 가능", "석사", "재학", "SILENT"),
+    ("대학원생 지원 가능", "석사", "재학", "NOTIFY"),
+    ("대학생 대상", "석사", "재학", "HOLD"),
+    ("휴학생 지원 불가", "학부", "휴학", "SILENT"),
+])
+def test_eligibility_cases_from_the_plan(make, elig, degree, status, expected):
+    r = make([notice_event("A", elig=elig)], degree=degree, status=status, expected_graduation="2028-02")
+    play_all(r)
+    assert judgment(r, "A")["decision"] == expected
+
+
+def test_reset_gives_identical_results(make):
+    r = make()
+    sql = "SELECT opp_id, version, event_id, decision, reason, alert, at FROM judgments ORDER BY judgment_id"
+    play_all(r)
+    first = r.db.all(sql)
+    r.pipeline.exclude_once("OPP-001")
+    r.reset()
+    assert r.db.all(sql) == []
+    play_all(r)
+    assert r.db.all(sql) == first
+
+
+def test_check_data_finds_common_mistakes(tmp_path):
+    assert check_data(SAMPLE_EVENTS) == []
+    wrong_deadline = notice_event("A")
+    wrong_deadline["payload"]["deadline"] = "2026-12-29"
+    partial = notice_event("A", type_="correction", at="2026-12-13T09:00")
+    partial["payload"]["raw_text"] = "접수 마감이 2026년 12월 22일로 변경되었습니다."
+    orphan = {"event_id": "R", "type": "organizer_reply", "at": "2026-12-15T09:00", "payload": {"in_reply_to": "Z", "raw_text": "네"}}
+    f = tmp_path / "bad.jsonl"
+    f.write_text("\n".join(json.dumps(e, ensure_ascii=False) for e in (wrong_deadline, partial, orphan)), encoding="utf-8")
+    text = "\n".join(check_data(f))
+    for expected in ("원문에서 읽은 마감일 2026-12-28", "중복", "이릅니다", "전문을 넣어야", "Z 이(가) 앞에 없습니다"):
+        assert expected in text
+
+
+def test_profile_rejects_bad_graduation():
+    with pytest.raises(ValueError):
+        Profile(degree="학부", status="재학", expected_graduation="2027년 2월")
+    assert Profile(degree="학부", status="재학", expected_graduation="2027.2").expected_graduation == "2027-02"
+    assert Profile(degree="학부", status="재학", expected_graduation="미정").expected_graduation is None
+
+
+def test_judge_run_is_serialisable(make):
+    r = make([notice_event("A")])
+    play_all(r)
+    raw = r.db.one("SELECT result FROM attempts")["result"]
+    assert JudgeRun(result=json.loads(raw)).result.decision.value == "NOTIFY"

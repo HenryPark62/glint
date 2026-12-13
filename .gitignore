@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+.pytest_cache/
+var/
+.env
+.streamlit/secrets.toml
+# 독립 테스트용 공고는 1차 테스트 전까지 개발자에게 공개하지 않는다
+data/holdout*
