@@ -65,6 +65,22 @@ def test_reply_waits_for_approval(visitor):
     assert act(c, "step")["judged"][0]["before"] == "HOLD"
 
 
+def test_feed_tells_what_happened_in_order(visitor):
+    c = visitor()
+    assert c.get("/api/state").json()["feed"] == []
+    s = act(c, "play")["state"]
+    feed = s["feed"]
+    assert [f["at"] for f in feed] == sorted(f["at"] for f in feed)
+    assert [f["code"] for f in feed[:3]] == ["NOTIFY", "SILENT", "HOLD"]
+    assert feed[1]["source"] == "링커리어" and feed[1]["reason_code"] == "duplicate"
+    assert feed[-1]["kind"] == "reminder" and "AI 해커톤" in feed[-1]["title"]
+    act(c, "approve", draft_id=card(s, "예비 창업가")["draft"]["draft_id"])
+    last = act(c, "step")["state"]["feed"][-1]
+    assert (last["trigger"], last["before"], last["alert"]) == ("organizer_reply", "HOLD", "confirmed")
+    feed = c.get("/api/state").json()["feed"]
+    assert [f["code"] for f in feed if f["kind"] == "action"] == ["approve"]
+
+
 def test_first_visit_shows_a_filled_wall(visitor):
     s = visitor(empty=False).get("/api/state").json()
     assert [c["decision"] for c in s["cards"]].count("HOLD") == 2 and len(s["silent"]) == 8

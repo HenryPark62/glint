@@ -363,6 +363,24 @@ class Ledger:
             "ORDER BY 1, 2, 3", opp_id,
         )
 
+    def feed(self, limit: int = 40) -> list[dict]:
+        """비서가 한 일과 사용자가 한 일을 시간 순으로. 화면의 비서 칸에 쓴다. kind 는 judgment / action / reminder."""
+        # 기록 시각은 초 단위라 같은 초에 생긴 일은 마감 알림, 사용자 행동, 그에 따른 판단 순으로 놓는다
+        rows = self.all(
+            "SELECT j.at, j.recorded_at AS r, 2 AS k, j.judgment_id AS n, 'judgment' AS kind, j.event_id, e.type AS trigger, j.opp_id, "
+            "COALESCE(a.title, v.title) AS title, a.source, COALESCE(j.decision, 'FAILED') AS code, j.reason_code, "
+            "j.previous_decision AS before, j.alert, j.changes "
+            "FROM judgments j JOIN events e USING (event_id) LEFT JOIN arrivals a USING (event_id) "
+            "JOIN notice_versions v ON v.opp_id=j.opp_id AND v.version=j.version "
+            "UNION ALL SELECT u.at, u.recorded_at, 1, u.action_id, 'action', NULL, NULL, u.opp_id, v.title, NULL, u.action, NULL, NULL, NULL, '{}' "
+            "FROM user_actions u JOIN notices n USING (opp_id) JOIN notice_versions v ON v.opp_id=n.opp_id AND v.version=n.current_version "
+            "UNION ALL SELECT r.at, e.recorded_at, 0, r.rowid, 'reminder', r.event_id, e.type, r.opp_id, v.title, NULL, r.deadline, NULL, NULL, NULL, '{}' "
+            "FROM reminders r JOIN events e USING (event_id) JOIN notices n USING (opp_id) "
+            "JOIN notice_versions v ON v.opp_id=n.opp_id AND v.version=n.current_version "
+            "ORDER BY 1 DESC, 2 DESC, 3 DESC, 4 DESC LIMIT ?", limit,
+        )
+        return [{k: r[k] for k in r if k not in ("r", "k", "n")} for r in reversed(rows)]
+
     def is_excluded(self, opp_id: str) -> bool:
         r = self.one(
             "SELECT action FROM user_actions WHERE opp_id=? AND action IN ('exclude_once','restore') "

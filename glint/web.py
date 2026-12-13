@@ -186,6 +186,7 @@ def state(db: Ledger) -> dict:
             }
             for s in db.silent_log()
         ],
+        "feed": db.feed(),
         "profile": db.profile()[1].model_dump(mode="json"),
     }
 

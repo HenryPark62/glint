@@ -15,7 +15,7 @@
   <div class="brand">GLINT ✦</div>
   <h1 id="summary">공고를 불러오고 있습니다</h1>
   <button type="button" class="plain" id="open-profile">내 프로필</button>
-  <button type="button" class="solid" id="open-inbox">공고 붙여넣기</button>
+  <a class="solid to-agent" href="#agent">비서</a>
 </header>
 
 <main>
@@ -23,6 +23,17 @@
   <section id="closed"></section>
   <section id="shelf" class="shelf-wrap" aria-label="불을 켜지 않은 공고"></section>
 </main>
+
+<aside id="agent" class="agent" aria-labelledby="agent-title">
+  <h2 id="agent-title">비서</h2>
+  <ol id="feed" class="feed" tabindex="0" aria-label="비서가 한 일"></ol>
+  <div id="asks" class="asks" aria-label="결정할 일"></div>
+  <form id="composer" class="composer">
+    <label for="paste">공고 확인 맡기기</label>
+    <textarea id="paste" rows="3" maxlength="20000" required placeholder="단톡방 글이나 메일로 받은 공고를 그대로 붙여 넣으세요"></textarea>
+    <button type="submit" class="solid">확인하기</button>
+  </form>
+</aside>
 
 <footer class="bar" id="bar" aria-label="시연 조작"></footer>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>

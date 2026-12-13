@@ -8,7 +8,7 @@ const MOVED = { deadline: "마감일이", activity_period: "활동 일정이", l
 const DECISION = { NOTIFY: "알림", HOLD: "보류", SILENT: "침묵", FAILED: "확인 불가" };
 const WHY = {
   duplicate: "이미 본 공고",
-  stale_repost: "정정 전 내용이 다시 올라옴",
+  stale_repost: "정정되기 전 글",
   excluded_by_user: "내가 제외함",
   type_blocked: "추천을 끈 유형",
   ineligible: "지원 자격이 다름",
@@ -83,6 +83,9 @@ async function act(body, done) {
   if (busy) return null;
   busy = true;
   document.body.classList.add("busy");
+  // 에이전트가 원문을 읽는 데 시간이 걸리면 비서 칸에 알려 준다. 금방 끝나면 깜빡이지 않게 보여 주지 않는다
+  const reading = el("li", { class: "reading" }, el("p", {}, "공고를 읽고 있습니다"));
+  const slow = setTimeout(() => { $("feed").append(reading); reading.scrollIntoView({ block: "nearest" }); }, 400);
   try {
     const out = await request("/api/act", body);
     S = out.state;
@@ -94,6 +97,8 @@ async function act(body, done) {
     say(e instanceof TypeError ? "서버에 연결하지 못했습니다. 잠시 뒤 다시 눌러 주세요." : e.message, true);
     return null;
   } finally {
+    clearTimeout(slow);
+    reading.remove();
     busy = false;
     document.body.classList.remove("busy");
   }
@@ -116,37 +121,37 @@ function say(text, bad = false) {
 const button = (label, onclick, kind = "plain") => el("button", { type: "button", class: kind, onclick }, label);
 const link = (label, href, kind = "plain") => el("a", { class: kind, href, target: "_blank", rel: "noopener noreferrer" }, label);
 
-function actions(c) {
+/** 공고 하나에서 할 수 있는 일. main 은 카드에 크게 보이고, rest 는 상세 화면에서 고른다. */
+function actions(c, opened = false) {
   const open = () => detail(c);
-  const exclude = (label, done) => button(label, () => act({ action: "exclude", opp_id: c.opp_id }, done), c.decision === "SILENT" ? "solid" : "plain");
-  if (c.decision === null) {
-    return [button("다시 판정", () => act({ action: "rejudge", opp_id: c.opp_id }, "다시 판정했습니다."), "solid"), button("원문 보기", open)];
+  const run = (body, done) => async () => { if (await act({ opp_id: c.opp_id, ...body }, done)) $("sheet").close(); };
+  if (c.decision === null) return { main: ["다시 판정", run({ action: "rejudge" }, "다시 판정했습니다.")] };
+  if (c.decision === "SILENT") {
+    return { main: ["벽에서 내리기", run({ action: "exclude" }, "벽에서 내렸습니다. 넘긴 공고에서 다시 볼 수 있습니다.")] };
   }
-  if (c.decision === "SILENT") return [exclude("벽에서 내리기", "벽에서 내렸습니다. 아래 침묵 기록에서 다시 볼 수 있습니다."), button("이유 보기", open)];
   if (c.decision === "HOLD") {
-    if (c.draft?.status === "pending") return [button("메일 초안 보기", () => mail(c), "solid"), ...mailButtons(c)];
-    if (c.question) return [button("프로필 채우기", profile, "solid"), button("원문과 근거", open)];
-    return [button("원문과 근거", open, "solid")];
+    if (c.draft?.status === "pending") return { main: ["메일 초안 보기", () => mail(c)] };
+    if (c.question) return { main: ["프로필 채우기", profile] };
+    return { main: !opened && ["원문과 근거", open] };
   }
-  const skip = exclude("이번 활동 제외", "이번 활동만 제외했습니다. 같은 유형의 다른 공고는 계속 알려 드립니다.");
-  if (c.confirmed) return [button("준비 목록 보기", open, "solid"), c.url && link("신청 페이지 열기", c.url), skip];
-  const off = () => act({ action: "block", opp_id: c.opp_id }, `${c.category} 추천을 껐습니다. 내 프로필에서 다시 켤 수 있습니다.`);
-  return [button("상세 보기", open, "solid"), skip, c.category && button("이 유형 추천 끄기", off)];
+  return {
+    main: opened ? c.url && ["신청 페이지 열기", c.url] : [c.confirmed ? "준비 목록 보기" : "상세 보기", open],
+    rest: [
+      ["이번 활동 제외", run({ action: "exclude" }, "이번 활동만 제외했습니다. 같은 유형의 다른 공고는 계속 알려 드립니다.")],
+      c.category && ["이 유형 추천 끄기", run({ action: "block" }, `${c.category} 추천을 껐습니다. 내 프로필에서 다시 켤 수 있습니다.`)],
+    ].filter(Boolean),
+  };
 }
 
-/** 문의 메일의 승인과 거절. 초안 창에서는 고친 문구(values)를 함께 보낸다. */
-function mailButtons(c, values) {
-  const run = async (action, done, extra = {}) => {
-    if (await act({ action, draft_id: c.draft.draft_id, ...extra }, null)) {
-      $("sheet").close();
-      say(done);
-    }
-  };
-  return [
-    button("발송 승인", () => run("approve", "문의를 보냈습니다(시뮬레이션). 아래에서 주최 측 회신을 받아 보세요.", values?.()), values ? "solid" : "plain"),
-    button("보내지 않기", () => run("reject", "문의를 보내지 않았습니다. 자격은 미확정으로 남겨 둡니다.")),
-  ];
-}
+const control = ([label, to], kind) => (typeof to === "string" ? link(label, to, kind) : button(label, to, kind));
+
+/** 문의 메일의 승인과 거절. values 는 사용자가 초안 창에서 고친 문구다. */
+const rejectMail = (c) => async () => {
+  if (await act({ action: "reject", draft_id: c.draft.draft_id }, "문의를 보내지 않았습니다. 자격은 미확정으로 남겨 둡니다.")) $("sheet").close();
+};
+const approveMail = (c, values) => async () => {
+  if (await act({ action: "approve", draft_id: c.draft.draft_id, ...values() }, "문의를 보냈습니다(시뮬레이션). 아래에서 주최 측 회신을 받아 보세요.")) $("sheet").close();
+};
 
 const changed = (c) => Object.entries(c.changes)
   .filter(([k, v]) => v.old && k !== "eligibility")
@@ -155,13 +160,15 @@ const changed = (c) => Object.entries(c.changes)
 function card(c) {
   const soon = c.days_left !== null && c.days_left >= 0 && c.days_left <= 3;
   const notes = changed(c);
+  const { main, rest } = actions(c);
   if (c.question && !c.draft) notes.push(c.question);
   if (c.similar.length) notes.push(`비슷한 공고(${c.similar.join(", ")})가 있지만 같은 활동인지 확실하지 않아 따로 보여 드립니다.`);
   return el("article", { class: `lit${c.decision === "SILENT" ? " out" : fresh.has(c.opp_id) ? " on" : ""}` },
     el("button", { type: "button", class: "poster-button", "aria-label": `${c.title} 원문과 근거 보기`, onclick: () => detail(c) }, poster(c)),
     el("div", { class: "verdict" }, el("h2", {}, verdict(c)), el("span", { class: soon ? "due soon" : "due" }, left(c))),
-    el("p", { class: "why" }, readable(c.reason), notes.map((n) => el("strong", {}, ` ${n}`))),
-    el("div", { class: "row" }, actions(c)));
+    el("p", { class: "why" }, readable(c.reason).split(/(?<=[.!?])\s/, 1)), // 나머지 설명은 상세 화면에 있다
+    notes.map((n) => el("p", { class: "note" }, n)),
+    el("div", { class: "row" }, main && control(main, "solid"), rest && el("button", { type: "button", class: "plain", "aria-label": "이번 활동 제외", onclick: rest[0][1] }, "제외")));
 }
 
 function renderWall() {
@@ -209,6 +216,61 @@ function renderShelf() {
   ] : []));
 }
 
+// --- 비서 칸 ----------------------------------------------------------------------
+// 에이전트가 들어올 자리. 지금은 장부에 남은 판단과 사용자의 행동을 시간 순으로 보여 준다.
+
+/** 비서가 남긴 판단 하나를 한 줄로. */
+function did(f) {
+  if (f.code === "SILENT") return f.alert === "no_longer_available" ? "이제 지원할 수 없습니다" : `넘김: ${WHY[f.reason_code] || "알릴 필요가 없음"}`;
+  if (f.code === "FAILED") return "근거를 확인하지 못했습니다";
+  if (f.alert === "changed") return `${Object.keys(f.changes).filter((k) => MOVED[k]).map((k) => MOVED[k]).join(", ")} 바뀌어 다시 알립니다`;
+  if (f.code === "HOLD") return "지원 자격이 애매합니다";
+  return f.alert === "confirmed" ? "지원 자격이 확인됐습니다" : "지원할 수 있습니다";
+}
+
+/** 프로필을 바꾸면 여러 공고를 한꺼번에 다시 본다. 한 줄로 묶는다. */
+function grouped(feed) {
+  const out = [];
+  for (const f of feed) {
+    const last = out.at(-1);
+    if (f.trigger === "user_action" && f.reason_code === "excluded_by_user") continue; // 바로 위에 '제외함'이 있다
+    if (f.trigger !== "profile_change") out.push(f);
+    else if (last?.event_id === f.event_id) last.all.push(f);
+    else out.push({ ...f, kind: "recheck", all: [f] });
+  }
+  return out;
+}
+
+async function openNotice(f) {
+  const silent = S.silent.find((s) => s.opp_id === f.opp_id && s.title === f.title);
+  const c = S.cards.find((x) => x.opp_id === f.opp_id);
+  return c && f.code !== "SILENT" ? detail(c) : silent ? silentDetail(silent) : c && detail(c);
+}
+
+function entry(f) {
+  const when = el("time", {}, `${day(f.at)} ${f.at.slice(11, 16)}`);
+  const name = button(plainTitle(f.title), () => openNotice(f), "name");
+  if (f.kind === "action") return el("li", { class: "mine" }, el("p", {}, ACTION[f.code] || f.code), name);
+  if (f.kind === "reminder") return el("li", {}, when, name, el("p", {}, `마감이 ${day(f.code)}입니다`));
+  if (f.kind === "recheck") {
+    const moved = f.all.filter((x) => x.before !== x.code).length;
+    return el("li", {}, when, el("p", {}, `프로필이 바뀌어 공고 ${f.all.length}건을 다시 봤습니다. ${moved ? `${moved}건의 판단이 달라졌습니다.` : "달라진 판단은 없습니다."}`));
+  }
+  const from = f.trigger === "organizer_reply" ? "주최 측 회신" : f.source === "수신함" ? "붙여 넣은 글" : f.source;
+  return el("li", { class: f.code === "SILENT" && !f.alert ? "quiet" : "" }, el("span", { class: "from" }, when, from), name, el("p", {}, did(f)));
+}
+
+function renderAgent() {
+  const feed = $("feed");
+  feed.replaceChildren(...(S.feed.length ? grouped(S.feed).map(entry) : [el("li", { class: "quiet" }, el("p", {}, "공고가 오면 어떻게 처리했는지 여기에 적습니다."))]));
+  const waiting = S.cards.filter((c) => c.decision === "HOLD" && c.draft?.status === "pending");
+  $("asks").replaceChildren(...(waiting.length ? [
+    el("p", {}, "주최 측에 지원 자격을 물어볼까요?"),
+    el("ul", {}, waiting.map((c) => el("li", {}, el("b", {}, plainTitle(c.title)), button("메일 보기", () => mail(c), "solid")))),
+  ] : []));
+  feed.scrollTop = feed.scrollHeight;
+}
+
 function renderBar() {
   const r = S.replay;
   const step = () => act({ action: "step" }, ({ judged }) =>
@@ -230,6 +292,7 @@ function renderBar() {
 function render() {
   renderWall();
   renderShelf();
+  renderAgent();
   renderBar();
 }
 
@@ -280,6 +343,7 @@ function detail(c, silent = null) {
   const hint = repeated ? `${silent.source}에 올라온 글과 같은 활동이라 다시 알리지 않았습니다.`
     : marked ? "형광펜을 친 문장을 보고 판단했습니다."
     : "원문의 특정 문장이 아니라 내 프로필 설정에 따라 판단했습니다.";
+  const { main, rest } = silent ? {} : actions(c, true);
   const restore = async () => {
     let text;
     if (await act({ action: "restore", opp_id: c.opp_id }, ({ judged }) => { text = outcome(judged.at(-1)); })) {
@@ -297,8 +361,8 @@ function detail(c, silent = null) {
       el("dl", {}, facts.map(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])),
       el("div", { class: "row" },
         silent?.can_restore && button("제외 취소하고 다시 판단", restore, "solid"),
-        !silent && c.draft?.status === "pending" && button("메일 초안 보기", () => mail(c), "solid"),
-        !silent && c.decision === "NOTIFY" && c.url && link("신청 페이지 열기", c.url, "solid"))),
+        main && control(main, "solid")),
+      rest && el("div", { class: "row more" }, rest.map((x) => control(x, "plain")))),
     el("div", { class: "paper" },
       !silent && c.checklist.length > 0 && block("준비 목록", el("ul", { class: "todo" }, c.checklist.map((i) =>
         el("li", {}, el("b", {}, readable(i.label)), el("span", {}, i.quote))))),
@@ -321,7 +385,7 @@ async function silentDetail(s) {
   }
 }
 
-// --- 메일 초안, 공고 붙여넣기 ----------------------------------------------------------
+// --- 메일 초안 --------------------------------------------------------------------
 
 const field = (id, label, control) => {
   control.id = id;
@@ -338,27 +402,20 @@ function mail(c) {
     el("p", {}, "보내기 전에 고칠 수 있습니다. 발송과 회신은 시뮬레이션이며 실제 메일은 나가지 않습니다."),
     field("mail-subject", "제목", subject),
     field("mail-body", "내용", body),
-    el("div", { class: "row" }, mailButtons(c, () => ({ subject: subject.value, body: body.value }))));
+    el("div", { class: "row" },
+      button("발송 승인", approveMail(c, () => ({ subject: subject.value, body: body.value })), "solid"),
+      button("보내지 않기", rejectMail(c))));
 }
 
-function inbox() {
-  const title = el("input", { type: "text", maxlength: "200", required: true });
-  const text = el("textarea", { rows: "10", maxlength: "20000", required: true });
-  const onsubmit = async (e) => {
-    e.preventDefault();
-    let result;
-    if (await act({ action: "inbox", title: title.value, text: text.value }, ({ judged }) => { result = outcome(judged.at(-1)); })) {
-      $("sheet").close();
-      say(result);
-    }
-  };
-  sheet("form", el("form", { onsubmit },
-    el("h2", { id: "sheet-title" }, "공고 붙여넣기"),
-    el("p", {}, "단톡방 글이나 메일로 받은 공고를 그대로 붙여 넣으세요. 다른 공고와 똑같이 확인해서, 맞지 않으면 불을 켜지 않습니다."),
-    field("in-title", "공고 제목", title),
-    field("in-text", "공고 원문", text),
-    el("div", { class: "row" }, el("button", { type: "submit", class: "solid" }, "공고 확인하기"))));
-}
+$("composer").onsubmit = async (e) => {
+  e.preventDefault();
+  const text = $("paste").value.trim();
+  if (!S || !text) return;
+  // 대화창처럼 보여 질문을 적을 수 있다. 아직 답할 수 없으므로 공고로 처리하지 않고 알려 준다
+  if (text.length < 60 && !text.includes("\n")) return say("아직 질문에는 답하지 못합니다. 공고 글을 통째로 붙여 넣어 주세요.", true);
+  const title = text.split("\n", 1)[0].trim().slice(0, 200);
+  if (await act({ action: "inbox", title, text }, ({ judged }) => outcome(judged.at(-1)))) $("paste").value = "";
+};
 
 // --- 프로필 -----------------------------------------------------------------------
 
@@ -442,7 +499,6 @@ function profileResult(moved) {
 // --- 시작 ------------------------------------------------------------------------
 
 $("open-profile").onclick = () => S && profile();
-$("open-inbox").onclick = () => S && inbox();
 $("sheet").addEventListener("click", (e) => e.target === $("sheet") && $("sheet").close());
 $("sheet").addEventListener("close", () => document.body.append($("toast")));
 
