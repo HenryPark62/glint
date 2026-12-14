@@ -4,7 +4,9 @@
 
 넘치는 공고 속, 내 기회만 반짝.
 
-[서비스 열어 보기](https://glint-8l41.onrender.com) &nbsp;|&nbsp; [작동 방식](#공고-하나가-처리되는-과정) &nbsp;|&nbsp; [서비스 파이프라인](#서비스-파이프라인) &nbsp;|&nbsp; [내 컴퓨터에서 실행하기](#내-컴퓨터에서-실행하기)
+**https://glint-8l41.onrender.com**
+
+[작동 방식](#공고-하나가-처리되는-과정) &nbsp;|&nbsp; [서비스 파이프라인](#서비스-파이프라인) &nbsp;|&nbsp; [내 컴퓨터에서 실행하기](#내-컴퓨터에서-실행하기)
 
 <br>
 
@@ -41,7 +43,7 @@ GLINT는 이 공고들을 대신 읽습니다. 지원할 수 있는 공고는 �
 
 포스터를 누르면 공고 원문이 열리고, 판단에 쓴 문장에 형광펜이 그어져 있습니다. 위 공고는 재학생 대상인데 활동이 졸업한 뒤에 시작합니다. 이럴 때 GLINT는 멋대로 결론 내리지 않고 문의 메일을 써 둡니다. 보낼지 말지는 사용자가 정합니다.
 
-[서비스](https://glint-8l41.onrender.com)에서 이 순서로 눌러 보세요. 한동안 접속이 없었다면 첫 화면이 뜨는 데 1분쯤 걸립니다.
+[glint-8l41.onrender.com](https://glint-8l41.onrender.com)에서 이 순서로 눌러 보세요. 한동안 접속이 없었다면 첫 화면이 뜨는 데 1분쯤 걸립니다.
 
 1. 오른쪽 분홍색 칸에서 「예비 창업가 실전 프로그램 3기」의 ‘메일 보기’를 누르고 발송을 승인합니다.
 2. 아래쪽의 ‘주최 측 회신 받기’를 누릅니다. 포스터 설명이 ‘지원 자격이 확인됐습니다’로 바뀌고 준비 목록이 생깁니다.
@@ -79,7 +81,7 @@ py -3.11 -m venv .venv
 .venv\Scripts\python -m glint web
 ```
 
-브라우저에서 http://localhost:8000 을 엽니다. macOS나 Linux에서는 `python3.11 -m venv .venv`로 만들고, `.venv\Scripts\python` 대신 `.venv/bin/python`을 쓰면 됩니다.
+실행한 컴퓨터의 브라우저에서 `localhost:8000`을 엽니다. macOS나 Linux에서는 `python3.11 -m venv .venv`로 만들고, `.venv\Scripts\python` 대신 `.venv/bin/python`을 쓰면 됩니다.
 
 코드를 고쳤다면 아래 명령으로 확인합니다.
 
