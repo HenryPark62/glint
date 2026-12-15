@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glimy ✦ 휴대폰 화면</title>
+<meta name="description" content="Glimy 를 휴대폰 화면 크기로 띄워 PC 에서 보는 시연용 화면">
+<meta name="theme-color" content="#F5FBFA">
+<link rel="icon" href="/static/logo.png" type="image/png">
+<link rel="preload" href="/static/fonts/Pretendard.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/phone.css">
+<!-- 진짜 휴대폰에서 열면 틀 없이 바로 서비스로 보낸다. 화면을 그리기 전에 판단하려고 head 에서 읽는다 -->
+<script src="/static/phone.js"></script>
+</head>
+<body>
+<main class="stage">
+  <section class="info" aria-labelledby="phone-title">
+    <div class="brand"><img src="/static/logo.png" alt="" width="40" height="40">Glimy</div>
+    <h1 id="phone-title">휴대폰에서 보는 화면</h1>
+    <p class="lead">틀 안에서 실제 서비스를 써 볼 수 있습니다.<br>PC 화면과 기록이 이어집니다.</p>
+    <div class="actions">
+      <button type="button" class="outline" id="reload">새로 고침</button>
+      <a class="solid" href="/">PC 화면으로 보기</a>
+    </div>
+  </section>
+
+  <div class="slot" id="slot">
+    <div class="phone" id="phone">
+      <span class="key vol-up" aria-hidden="true"></span>
+      <span class="key vol-down" aria-hidden="true"></span>
+      <span class="key power" aria-hidden="true"></span>
+      <div class="body">
+        <span class="camera" aria-hidden="true"></span>
+        <div class="screen">
+          <iframe id="screen" src="/" title="Glimy 휴대폰 화면"></iframe>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <aside class="qr" aria-labelledby="qr-title">
+    <h2 id="qr-title">휴대폰으로 바로 열기</h2>
+    <img src="/static/phone-qr.svg" alt="Glimy 공개 주소로 가는 QR 코드" width="132" height="132">
+    <p>카메라로 비추면 바로 열립니다.</p>
+    <p class="url">glint-8l41.onrender.com</p>
+  </aside>
+</main>
+<noscript>휴대폰 틀의 크기를 맞추려면 자바스크립트를 켜야 합니다.</noscript>
+</body>
+</html>

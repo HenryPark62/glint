@@ -52,7 +52,8 @@ app.add_middleware(GZipMiddleware, minimum_size=1000)
 judge = with_daily_limit(load_judge(), ROOT / "var" / "daily_usage.json")
 
 # 공고는 외부에서 온 글이다. 화면에서 텍스트로만 넣지만, 만약을 위해 다른 곳의 스크립트와 화면도 막아 둔다.
-CSP = "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+# 화면을 틀 안에 넣는 것은 같은 주소의 휴대폰 보기(/phone)만 허락한다
+CSP = "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
 
 
 @app.middleware("http")
@@ -398,6 +399,12 @@ def healthz() -> dict:
 @app.get("/", include_in_schema=False)
 def index() -> FileResponse:
     return FileResponse(WEB / "index.html")
+
+
+@app.get("/phone", include_in_schema=False)
+def phone() -> FileResponse:
+    """PC 에서 휴대폰 틀 안에 실제 화면을 띄워 보는 쪽. 시연과 영상 녹화에 쓴다."""
+    return FileResponse(WEB / "phone.html")
 
 
 app.mount("/static", StaticFiles(directory=WEB), name="static")

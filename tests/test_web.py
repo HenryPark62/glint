@@ -250,3 +250,19 @@ def test_old_ledgers_are_removed(visitor, tmp_path):
     os.utime(old, (time.time() - 2 * web.KEEP_SECONDS,) * 2)
     visitor().get("/api/state")
     assert not old.exists() and len(ledgers(tmp_path)) == 1
+
+
+def test_phone_view_frames_the_app(visitor):
+    c = visitor(empty=False)
+    page = c.get("/phone")
+    assert page.status_code == 200 and page.headers["content-type"].startswith("text/html")
+    assert '<iframe id="screen" src="/"' in page.text
+    assets = re.findall(r'"(/static/[^"]+)"', page.text)
+    assert {"/static/phone.css", "/static/phone.js", "/static/phone-qr.svg"} <= set(assets)
+    for path in assets:
+        assert c.get(path).status_code == 200, path
+    # 서비스 화면은 같은 주소의 휴대폰 보기 안에만 들어갈 수 있다
+    app = c.get("/")
+    assert re.search(r"frame-ancestors 'self'(;|$)", app.headers["content-security-policy"])
+    assert "x-frame-options" not in app.headers
+    assert "<script>" not in page.text and "style=" not in page.text  # 스크립트와 스타일은 파일로만
