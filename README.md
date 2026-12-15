@@ -70,7 +70,7 @@ GLINT는 반짝이는 빛이라는 뜻입니다. 전공과 역량이 다른 다�
     </td>
     <td align="center" valign="top" width="20%">
       AI Agent 개발<br>
-      <sub>판단 로직<br>Deep Agents 판정기</sub>
+      <sub>판단 로직<br>Deep&nbsp;Agents 판&#8288;정&#8288;기</sub>
     </td>
     <td align="center" valign="top" width="20%">
       시스템 개발<br>
