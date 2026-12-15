@@ -27,6 +27,11 @@ const ACTION = {
   block_type: "이 유형 추천을 끔",
 };
 const SOURCE = { faq: "FAQ", organizer_reply: "주최 측 회신 (시뮬레이션)" };
+const KIND = { NOTIFY: "notify", HOLD: "hold", SILENT: "silent" };
+
+/** 판단 표시. 색만으로 구분하지 않도록 언제나 「알림 · 보류 · 침묵」 글자를 함께 보여 준다. */
+const kind = (code) => KIND[code] || "failed";
+const tag = (code) => el("span", { class: `tag ${kind(code)}` }, DECISION[code || "FAILED"]);
 
 let S = null; // 서버가 준 현재 상태
 let busy = false;
@@ -163,9 +168,10 @@ function card(c) {
   const { main, rest } = actions(c);
   if (c.question && !c.draft) notes.push(c.question);
   if (c.similar.length) notes.push(`비슷한 공고(${c.similar.join(", ")})가 있지만 같은 활동인지 확실하지 않아 따로 보여 드립니다.`);
-  return el("article", { class: `lit${c.decision === "SILENT" ? " out" : fresh.has(c.opp_id) ? " on" : ""}` },
+  return el("article", { class: `lit ${kind(c.decision)}${c.decision === "SILENT" ? " out" : fresh.has(c.opp_id) ? " on" : ""}` },
     el("button", { type: "button", class: "poster-button", "aria-label": `${c.title} 원문과 근거 보기`, onclick: () => detail(c) }, poster(c)),
-    el("div", { class: "verdict" }, el("h2", {}, verdict(c)), el("span", { class: soon ? "due soon" : "due" }, left(c))),
+    el("div", { class: "verdict" }, tag(c.decision), el("span", { class: soon ? "due soon" : "due" }, left(c))),
+    el("h2", {}, verdict(c)),
     el("p", { class: "why" }, readable(c.reason).split(/(?<=[.!?])\s/, 1)), // 나머지 설명은 상세 화면에 있다
     notes.map((n) => el("p", { class: "note" }, n)),
     el("div", { class: "row" }, main && control(main, "solid"), rest && el("button", { type: "button", class: "plain", "aria-label": "이번 활동 제외", onclick: rest[0][1] }, "제외")));
@@ -208,7 +214,7 @@ function renderShelf() {
 
   $("shelf").replaceChildren(...(S.silent.length ? [
     el("div", { class: "shelf-head" },
-      el("h2", {}, `불을 켜지 않은 ${S.silent.length}건`),
+      tag("SILENT"), el("h2", {}, `불을 켜지 않은 ${S.silent.length}건`),
       reasons.length > 1 && el("div", { class: "chips" }, chip(null, "전체"), reasons.map(([k, n]) => chip(k, `${WHY[k] || "기타"} ${n}`)))),
     el("div", { class: "shelf" }, rows.map((s) =>
       el("button", { type: "button", class: fresh.has(s.opp_id) ? "dim on" : "dim", onclick: () => silentDetail(s) },
@@ -257,7 +263,7 @@ function entry(f) {
     return el("li", {}, when, el("p", {}, `프로필이 바뀌어 공고 ${f.all.length}건을 다시 봤습니다. ${moved ? `${moved}건의 판단이 달라졌습니다.` : "달라진 판단은 없습니다."}`));
   }
   const from = f.trigger === "organizer_reply" ? "주최 측 회신" : f.source === "수신함" ? "붙여 넣은 글" : f.source;
-  return el("li", { class: f.code === "SILENT" && !f.alert ? "quiet" : "" }, el("span", { class: "from" }, when, from), name, el("p", {}, did(f)));
+  return el("li", { class: f.code === "SILENT" && !f.alert ? "quiet" : "" }, el("span", { class: "from" }, when, from), name, el("p", { class: "did" }, tag(f.code), did(f)));
 }
 
 function renderAgent() {
@@ -326,7 +332,7 @@ function historyOf(c) {
       el("li", {}, el("time", {}, `${day(t.at)} ${t.at.slice(11, 16)}`), el("span", {}, line(t))))));
 }
 
-/** 공고 하나의 상세. 왼쪽은 포스터 색으로 판단을, 오른쪽은 흰 종이에 원문과 근거를 보여 준다.
+/** 공고 하나의 상세. 왼쪽은 판단 색 바탕에 판단을, 오른쪽은 흰 종이에 원문과 근거를 보여 준다.
  *  silent 는 침묵 기록에서 열었을 때의 기록이다. 중복 글이면 원래 공고의 현재 판단과 다를 수 있다. */
 function detail(c, silent = null) {
   const p = look(c);
@@ -354,7 +360,7 @@ function detail(c, silent = null) {
 
   const d = sheet("detail",
     el("div", { class: "say" },
-      el("p", { class: "label" }, silent ? `침묵: ${WHY[silent.reason_code] || "알릴 필요가 없음"}` : verdict(c)),
+      el("p", { class: "label" }, tag(silent ? "SILENT" : c.decision), silent ? WHY[silent.reason_code] || "알릴 필요가 없음" : verdict(c)),
       el("h2", { id: "sheet-title" }, plainTitle(silent ? silent.title : c.title)),
       el("p", { class: "lead" }, readable(silent ? silent.reason : c.reason)),
       silent ? [] : changed(c).map((t) => el("p", {}, t)),
@@ -372,8 +378,7 @@ function detail(c, silent = null) {
         el("p", { class: "original" }, c.original.map((s) => (marked && s.used ? el("mark", {}, s.text) : s.text)))),
       block("내 학적", el("p", {}, me(S.profile))),
       historyOf(c)));
-  d.style.setProperty("--bg", silent ? "#2a2826" : p.bg);
-  d.style.setProperty("--ink", silent ? "#f4f2ee" : p.ink);
+  d.classList.add(kind(silent ? "SILENT" : c.decision));
   d.style.setProperty("--font", `"${p.font}"`);
 }
 
@@ -492,7 +497,7 @@ function profileResult(moved) {
     el("p", {}, `저장한 프로필: ${me(S.profile)}`),
     moved.length > 0 && el("ul", { class: "moved" }, moved.map((j) => el("li", {},
       el("b", {}, plainTitle(j.title)),
-      el("span", {}, `${DECISION[j.before || "FAILED"]} → ${DECISION[j.decision || "FAILED"]}`)))),
+      el("span", {}, tag(j.before), "→", tag(j.decision))))),
     el("div", { class: "row" }, button("벽으로 돌아가기", () => $("sheet").close(), "solid")));
 }
 

@@ -2,21 +2,21 @@
 
 import { el } from "./dom.js";
 
+// 「Glimy 색상 가이드」를 따른다. 바탕은 연한 색, 글자는 잉크, 로고의 밝은 색(아쿠아·민트·스카이)은 도형에만 쓴다.
+const INK = "#14323A";
 const PALETTES = [
-  { bg: "#2d4bff", ink: "#ffffff", a: "#ff8ac0", b: "#ffd9e8", c: "#0f1f8f", d: "#b9c6ff" },
-  { bg: "#ff5b36", ink: "#191817", a: "#ffe1d6", b: "#ffb39f", c: "#191817", d: "#8f1f06" },
-  { bg: "#ffc2da", ink: "#191817", a: "#191817", b: "#e0173f", c: "#ff7fb0", d: "#ffffff" },
-  { bg: "#ffd02e", ink: "#191817", a: "#e0401a", b: "#ffffff", c: "#191817", d: "#c98f00" },
-  { bg: "#9fd8ff", ink: "#10204a", a: "#10204a", b: "#ff5b36", c: "#ffffff", d: "#4b9be0" },
-  { bg: "#f4f2ee", ink: "#191817", a: "#e0173f", b: "#2d4bff", c: "#191817", d: "#ffc2da" },
-  { bg: "#c8102e", ink: "#ffffff", a: "#ffc2da", b: "#ffffff", c: "#191817", d: "#8f0a24" },
+  { bg: "#C9F7F1", ink: INK, a: "#43FAE7", b: "#93F4A9", c: "#0B7C78", d: "#FFFFFF" },
+  { bg: "#E6FBEA", ink: INK, a: "#93F4A9", b: "#5DCDFE", c: INK, d: "#43FAE7" },
+  { bg: "#FFFFFF", ink: INK, a: "#5DCDFE", b: "#43FAE7", c: "#0B7C78", d: "#93F4A9" },
+  { bg: "#EAF7F4", ink: INK, a: "#0B7C78", b: "#43FAE7", c: INK, d: "#93F4A9" },
+  { bg: "#F5FBFA", ink: INK, a: INK, b: "#43FAE7", c: "#0B7C78", d: "#5DCDFE" },
 ];
 const FONTS = ["Gasoek One", "Black Han Sans", "Bagel Fat One"];
 
 // 300 x 360 좌표. 제목이 놓이는 위쪽 절반은 비워 둔다.
 const ART = {
   해커톤: (p) => `<circle cx="214" cy="290" r="112" fill="${p.a}"/><path d="M102 290a112 112 0 0 1 224 0z" fill="${p.b}"/>
-    <path d="M0 290h150v70H0z" fill="${p.c}"/><circle cx="54" cy="290" r="54" fill="${p.ink === "#ffffff" ? "#ffffff" : p.d}"/><path d="M0 290h108a54 54 0 0 1-108 0z" fill="${p.d}"/>`,
+    <path d="M0 290h150v70H0z" fill="${p.c}"/><circle cx="54" cy="290" r="54" fill="${p.b}"/><path d="M0 290h108a54 54 0 0 1-108 0z" fill="${p.d}"/>`,
   창업: (p, n) => n
     ? `<text x="312" y="374" text-anchor="end" class="numeral" fill="${p.a}">${n}</text>`
     : `<path d="M300 176v184H116z" fill="${p.a}"/><path d="M0 360 176 184l28 28L56 360z" fill="${p.c}"/><path d="M128 168h92v92z" fill="${p.c}"/>`,
@@ -67,8 +67,8 @@ export function poster(card) {
 
   const name = el("span", { class: "poster-title" }, shown);
   const box = el("span", { class: "poster" }, art, name, card.host && el("span", { class: "poster-host" }, card.host));
-  box.style.setProperty("--bg", p.bg);
-  box.style.setProperty("--ink", p.ink);
+  box.style.setProperty("--poster-bg", p.bg);
+  box.style.setProperty("--poster-ink", p.ink);
   box.style.setProperty("--font", `"${p.font}"`);
   box.style.setProperty("--size", fit(shown));
   return box;
