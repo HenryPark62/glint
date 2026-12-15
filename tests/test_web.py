@@ -1,5 +1,6 @@
 """웹 서버 테스트. 시연 순서, 접속자 사이의 분리, 잘못된 입력을 확인한다."""
 
+import json
 import os
 import re
 import time
@@ -9,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from glint import web
-from glint.ledger import Ledger
+from glint.ledger import Ledger, LedgerReader
 
 
 @pytest.fixture
@@ -63,8 +64,10 @@ def test_demo_story(visitor):
 def test_reply_waits_for_approval(visitor):
     c = visitor()
     s = act(c, "play")["state"]
-    assert s["replay"]["waiting_reply"] and not s["replay"]["can_step"]
-    act(c, "approve", draft_id=card(s, "예비 창업가")["draft"]["draft_id"])
+    assert s["replay"]["waiting_reply"] and not s["replay"]["can_step"] and s["replay"]["reply_for"] == []
+    hold = card(s, "예비 창업가")
+    s = act(c, "approve", draft_id=hold["draft"]["draft_id"])["state"]
+    assert s["replay"]["reply_for"] == [hold["opp_id"]]  # 화면은 이때만 「주최 측 회신을 받아 보세요」라고 한다
     assert act(c, "step")["judged"][0]["before"] == "HOLD"
 
 
@@ -215,7 +218,7 @@ def test_pdf_upload(visitor):
 
 def test_pdf_upload_explains_what_it_cannot_read(visitor):
     c = visitor()
-    assert "PDF 파일이 아닙니다" in upload(c, b"hello", status=400)["detail"]
+    assert "PDF 파일이 아니에요" in upload(c, b"hello", status=400)["detail"]
     assert "스캔한 PDF" in upload(c, make_pdf([]), status=400)["detail"]
     assert "10MB" in upload(c, b"%PDF-" + b"0" * web.pdf.MAX_BYTES, status=413)["detail"]
     assert c.get("/api/state").json()["feed"] == []
@@ -276,4 +279,79 @@ def test_reply_button_only_when_a_reply_can_arrive(visitor):
     s = act(c, "play")["state"]
     other = next(x for x in s["cards"] if x["draft"] and x["draft"]["status"] == "pending" and "예비 창업가" not in x["title"])
     s = act(c, "approve", draft_id=other["draft"]["draft_id"])["state"]
-    assert not s["replay"]["can_step"]
+    assert not s["replay"]["can_step"] and s["replay"]["reply_for"] == []
+
+
+def on_screen(s):
+    """화면에 보이는 것: 벽에 걸린 마감 전 카드의 판단별 수와, 「알림에서 제외한 공고」 칸의 항목 수."""
+    wall = [x for x in s["cards"] if x["days_left"] is None or x["days_left"] >= 0]
+    count = {k: sum(x["decision"] == k for x in wall) for k in ("NOTIFY", "HOLD")}
+    return {**count, "SILENT": len(s["silent"]), "FAILED": sum(x["decision"] is None for x in wall)}
+
+
+def test_header_counts_follow_what_is_on_screen(visitor):
+    """맨 위 건수는 공고가 도착했을 때의 판단이 아니라 지금 화면에 보이는 것을 세고, 판단이 바뀌면 따라 바뀐다."""
+    c = visitor(empty=False)
+    s = c.get("/api/state").json()
+    # 정정 공고는 원래 공고와 카드 하나다. 도착한 글마다 세던 때는 카드 3장에 알림 2 · 보류 2 로 나왔다
+    assert len(s["cards"]) == 3 and s["counts"] == on_screen(s) == {"NOTIFY": 1, "HOLD": 2, "SILENT": 8, "FAILED": 0}
+    # 주최 측 회신으로 보류가 알림이 된다
+    s = act(c, "approve", draft_id=card(s, "예비 창업가")["draft"]["draft_id"])["state"]
+    s = act(c, "step")["state"]
+    assert s["counts"] == on_screen(s) and (s["counts"]["NOTIFY"], s["counts"]["HOLD"]) == (2, 1)
+    # 이번 활동 제외: 알림에서 빠져 제외 칸으로 간다
+    s = act(c, "exclude", opp_id=card(s, "예비 창업가")["opp_id"])["state"]
+    assert s["counts"] == on_screen(s) and (s["counts"]["NOTIFY"], s["counts"]["SILENT"]) == (1, 9)
+    # 이 유형 추천 끄기
+    s = act(c, "block", opp_id=card(s, "AI 해커톤")["opp_id"])["state"]
+    assert s["counts"] == on_screen(s) and s["counts"]["NOTIFY"] == 0
+    # 프로필 변경: 졸업이 늦어지면 보류가 알림이 된다
+    s = act(c, "profile", profile={**s["profile"], "blocked_types": [], "expected_graduation": "2027-08"})["state"]
+    assert s["counts"] == on_screen(s) and s["counts"]["HOLD"] == 0
+    # 처음부터 다시 보기와 다음 공고 받기
+    s = act(c, "reset")["state"]
+    assert s["counts"] == on_screen(s) == {"NOTIFY": 0, "HOLD": 0, "SILENT": 0, "FAILED": 0}
+    s = act(c, "step")["state"]
+    assert s["counts"] == on_screen(s) == {"NOTIFY": 1, "HOLD": 0, "SILENT": 0, "FAILED": 0}
+    s = act(c, "step")["state"]  # 다른 경로로 다시 올라온 같은 공고는 제외 칸에 하나 더 놓인다
+    assert s["counts"] == on_screen(s) == {"NOTIFY": 1, "HOLD": 0, "SILENT": 1, "FAILED": 0}
+    # 공고 묶음 바꾸기
+    s = act(c, "dataset", dataset="field")["state"]
+    assert s["counts"] == on_screen(s) and sum(s["counts"].values()) == len(s["cards"]) + len(s["silent"])
+
+
+def test_nickname_is_kept_apart_from_the_judging_profile(visitor, tmp_path):
+    """부르는 이름은 판정 프로필 밖에 두어 판정기가 받지 않고, 처음부터 다시 보기와 공고 묶음 바꾸기에도 남는다."""
+    c = visitor(empty=False)
+    s = c.get("/api/state").json()
+    assert s["nickname"] == "란신"
+    out = act(c, "profile", profile=s["profile"], nickname="  우진 \t 박  ")
+    assert out["state"]["nickname"] == "우진 박" and out["judged"] == []
+    assert act(c, "reset")["state"]["nickname"] == "우진 박"
+    s = act(c, "dataset", dataset="field")["state"]
+    assert s["nickname"] == "우진 박"
+    profile = LedgerReader(ledgers(tmp_path)[0]).get_profile()  # 판정기가 읽는 프로필
+    assert "nickname" not in profile and "우진" not in json.dumps(profile, ensure_ascii=False)
+    assert "20자" in act(c, "profile", 400, profile=s["profile"], nickname="가" * 21)["detail"]
+    act(c, "profile", 400, profile=s["profile"], nickname="우\u202e진")  # 글자 방향을 바꾸는 보이지 않는 문자
+    act(c, "profile", 422, profile={**s["profile"], "nickname": "우진"})  # 판정 프로필 안에는 넣을 수 없다
+    assert c.get("/api/state").json()["nickname"] == "우진 박"
+    assert act(c, "profile", profile=s["profile"], nickname="")["state"]["nickname"] == ""  # 이름 없이 인사한다
+    assert act(c, "profile", profile=s["profile"])["state"]["nickname"] == ""  # 이름을 보내지 않으면 그대로
+    assert visitor(empty=False).get("/api/state").json()["nickname"] == "란신"  # 다른 접속자와 섞이지 않는다
+
+
+def test_nickname_can_be_restored_after_the_server_forgets(visitor):
+    """무료 서버가 잠들어 장부가 지워지면, 화면이 브라우저에 적어 둔 이름을 nickname 으로 한 번 되살려 보낸다."""
+    c = visitor(empty=False)
+    s = c.get("/api/state").json()
+    assert (s["nickname"], s["nickname_saved"]) == ("란신", False)  # 기본 이름: 되살릴 차례
+    assert act(c, "reset")["state"]["nickname_saved"] is False  # 처음부터 다시 봐도 저장한 것으로 치지 않는다
+    out = act(c, "nickname", nickname=" 우진 ")
+    assert (out["state"]["nickname"], out["state"]["nickname_saved"], out["judged"]) == ("우진", True, [])
+    assert c.get("/api/state").json()["feed"] == []  # 판단도 이벤트도 생기지 않는다
+    assert "20자" in act(c, "nickname", 400, nickname="가" * 21)["detail"]
+    act(c, "nickname", 400)
+    s = act(c, "nickname", nickname="")["state"]  # 지운 이름도 저장한 것이다. 기본 이름으로 돌아가지 않는다
+    assert (s["nickname"], s["nickname_saved"]) == ("", True)
+    assert act(c, "dataset", dataset="field")["state"]["nickname_saved"] is True

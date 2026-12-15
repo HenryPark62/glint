@@ -18,25 +18,29 @@
 </head>
 <body>
 <header class="top">
-  <div class="brand"><img src="/static/logo.png" alt="" width="34" height="34">Glimy</div>
-  <h1 id="summary">공고를 불러오고 있습니다</h1>
+  <div class="brand"><img src="/static/logo.png" alt="" width="40" height="40"><span class="name">Glimy</span><span class="slogan">넘치는 공고 속, 내 기회만 반짝. <span class="spark" aria-hidden="true">✦</span></span></div>
   <button type="button" class="plain" id="open-profile">내 프로필</button>
-  <a class="outline to-agent" href="#agent">Agent</a>
+  <a class="outline to-agent" href="#agent">활동 기록</a>
+  <!-- 인사와 건수. app.js 의 renderSummary 가 채운다 -->
+  <div class="hello" id="summary">
+    <h1>안녕하세요! <span class="spark" aria-hidden="true">✦</span></h1>
+    <p class="count-line">공고를 불러오고 있어요.</p>
+  </div>
 </header>
 
 <main>
   <section id="wall" class="wall" aria-label="확인할 공고"></section>
   <section id="closed"></section>
-  <section id="shelf" class="shelf-wrap" aria-label="불을 켜지 않은 공고"></section>
+  <section id="shelf" class="shelf-wrap" aria-label="알림에서 제외한 공고"></section>
 </main>
 
 <aside id="agent" class="agent" aria-labelledby="agent-title">
-  <h2 id="agent-title">Agent</h2>
-  <ol id="feed" class="feed" tabindex="0" aria-label="Agent가 한 일"></ol>
+  <h2 id="agent-title">Glimy 활동 기록</h2>
+  <ol id="feed" class="feed" tabindex="0" aria-label="Glimy가 한 일"></ol>
   <div id="asks" class="asks" aria-label="결정할 일"></div>
   <form id="composer" class="composer">
     <label for="paste">공고 확인 맡기기</label>
-    <textarea id="paste" rows="3" maxlength="20000" required placeholder="단톡방 글이나 메일로 받은 공고를 그대로 붙여 넣으세요. PDF 파일은 여기에 끌어다 놓아도 됩니다"></textarea>
+    <textarea id="paste" rows="3" maxlength="20000" required placeholder="단톡방 글이나 메일로 받은 공고를 그대로 붙여 넣어 주세요. PDF 파일은 여기에 끌어다 놓아도 돼요"></textarea>
     <input type="file" id="pdf" accept="application/pdf,.pdf" hidden>
     <button type="button" class="plain" id="open-pdf">PDF 올리기</button>
     <button type="submit" class="outline">확인하기</button>
@@ -53,7 +57,7 @@
 </nav>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <dialog id="sheet" aria-labelledby="sheet-title"></dialog>
-<noscript>이 화면은 자바스크립트를 켜야 볼 수 있습니다.</noscript>
+<noscript>이 화면은 자바스크립트를 켜야 볼 수 있어요.</noscript>
 <script type="module" src="/static/app.js"></script>
 </body>
 </html>
