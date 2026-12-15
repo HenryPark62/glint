@@ -5,7 +5,8 @@ const CATEGORIES = ["해커톤", "창업", "공모전", "서포터즈", "봉사"
 const REGIONS = ["서울", "경기", "인천", "강원", "대전", "세종", "충북", "충남", "광주", "전북", "전남", "대구", "경북", "부산", "울산", "경남", "제주", "온라인"];
 const FIELD = { deadline: "마감일", activity_period: "활동 일정", location: "장소", eligibility: "지원 자격" };
 const MOVED = { deadline: "마감일이", activity_period: "활동 일정이", location: "장소가" };
-const DECISION = { NOTIFY: "알림", HOLD: "보류", SILENT: "침묵", FAILED: "확인 불가" };
+// 화면에 보이는 판단 이름. 코드와 장부에서는 알림·보류·침묵(NOTIFY·HOLD·SILENT)이라 부른다
+const DECISION = { NOTIFY: "알림", HOLD: "자격 확인 필요", SILENT: "제외된 공고", FAILED: "확인 불가" };
 const WHY = {
   duplicate: "이미 본 공고",
   stale_repost: "정정되기 전 글",
@@ -19,17 +20,19 @@ const WHY = {
   closed: "이미 마감됨",
 };
 const ACTION = {
-  approve: "문의 발송을 승인함 (시뮬레이션)",
-  reject: "문의를 보내지 않기로 함",
-  exclude_once: "이번 활동을 제외함",
-  restore: "제외를 취소함",
-  rejudge: "다시 판정을 요청함",
-  block_type: "이 유형 추천을 끔",
+  approve: "문의 메일 발송을 승인했어요 (시뮬레이션)",
+  reject: "문의를 보내지 않기로 했어요",
+  exclude_once: "이번 활동을 제외했어요",
+  restore: "제외를 취소했어요",
+  rejudge: "다시 판단해 달라고 했어요",
+  block_type: "이 유형 추천을 껐어요",
 };
 const SOURCE = { faq: "FAQ", organizer_reply: "주최 측 회신 (시뮬레이션)" };
 const KIND = { NOTIFY: "notify", HOLD: "hold", SILENT: "silent" };
+// 실제 공고는 아직 Deep Agents 가 아니라 임시 키워드 규칙이 판단한다. 공고 묶음을 바꿀 때 알려 준다
+const STUB_NOTE = " 아직은 AI 대신 임시 키워드 규칙으로 판단해요.";
 
-/** 판단 표시. 색만으로 구분하지 않도록 언제나 「알림 · 보류 · 침묵」 글자를 함께 보여 준다. */
+/** 판단 표시. 색만으로 구분하지 않도록 언제나 「알림 · 자격 확인 필요 · 제외된 공고」 글자를 함께 보여 준다. */
 const kind = (code) => KIND[code] || "failed";
 const tag = (code) => el("span", { class: `tag ${kind(code)}` }, DECISION[code || "FAILED"]);
 
@@ -58,20 +61,20 @@ function me(p) {
 }
 
 function verdict(c) {
-  if (c.decision === null) return "확인하지 못했습니다";
-  if (c.decision === "SILENT") return c.alert === "no_longer_available" ? "이제 지원할 수 없습니다" : "알리지 않았습니다";
-  if (c.decision === "NOTIFY") return c.confirmed ? "지원 자격이 확인됐습니다" : "지원할 수 있습니다";
-  if (c.draft?.status === "sent_simulated") return "답을 기다리고 있습니다";
-  if (c.draft?.status === "rejected") return "자격이 미확정입니다";
-  return c.question ? "한 가지만 알려 주세요" : "물어봐야 합니다";
+  if (c.decision === null) return "확인하지 못했어요";
+  if (c.decision === "SILENT") return c.alert === "no_longer_available" ? "이제 지원할 수 없어요" : "알리지 않았어요";
+  if (c.decision === "NOTIFY") return c.confirmed ? "지원 자격이 확인됐어요" : "지원할 수 있어요";
+  if (c.draft?.status === "sent_simulated") return "답을 기다리고 있어요";
+  if (c.draft?.status === "rejected") return "자격이 아직 확인되지 않았어요";
+  return c.question ? "한 가지만 알려 주세요" : "지원 자격을 확인해 보세요";
 }
 
 function outcome(j) {
   const title = plainTitle(j.title);
-  if (j.decision === "NOTIFY") return `알림: ${title}. 지원할 수 있습니다.`;
-  if (j.decision === "HOLD") return `보류: ${title}. 자격을 물어봐야 합니다.`;
-  if (j.decision === "SILENT") return `침묵: ${title}. ${WHY[j.reason_code] || "알릴 필요가 없음"}.`;
-  return `확인 불가: ${title}. 근거를 확인하지 못했습니다.`;
+  if (j.decision === "NOTIFY") return `알림: ${title}. 지원할 수 있어요.`;
+  if (j.decision === "HOLD") return `자격 확인 필요: ${title}. 지원 자격을 확인해 보세요.`;
+  if (j.decision === "SILENT") return `알림에서 제외했어요: ${title} (${WHY[j.reason_code] || "알릴 필요가 없음"})`;
+  return `확인 불가: ${title}. 근거를 확인하지 못했어요.`;
 }
 
 // --- 서버와 주고받기 ----------------------------------------------------------------
@@ -94,8 +97,8 @@ async function act(body, done, path = "/api/act") {
   if (busy) return null;
   busy = true;
   document.body.classList.add("busy");
-  // Agent 가 원문을 읽는 데 시간이 걸리면 Agent 칸에 알려 준다. 금방 끝나면 깜빡이지 않게 보여 주지 않는다
-  const reading = el("li", { class: "reading" }, el("p", {}, "공고를 읽고 있습니다"));
+  // Agent 가 원문을 읽는 데 시간이 걸리면 활동 기록 칸에 알려 준다. 금방 끝나면 깜빡이지 않게 보여 주지 않는다
+  const reading = el("li", { class: "reading" }, el("p", {}, "공고를 읽고 있어요"));
   const slow = setTimeout(() => { $("feed").append(reading); reading.scrollIntoView({ block: "nearest" }); }, 400);
   try {
     const out = await request(path, body);
@@ -105,7 +108,7 @@ async function act(body, done, path = "/api/act") {
     say(typeof done === "function" ? done(out) : done);
     return out;
   } catch (e) {
-    say(e instanceof TypeError ? "서버에 연결하지 못했습니다. 잠시 뒤 다시 눌러 주세요." : e.message, true);
+    say(e instanceof TypeError ? "서버에 연결하지 못했어요. 잠시 뒤 다시 눌러 주세요." : e.message, true);
     return null;
   } finally {
     clearTimeout(slow);
@@ -136,9 +139,9 @@ const link = (label, href, kind = "plain") => el("a", { class: kind, href, targe
 function actions(c, opened = false) {
   const open = () => detail(c);
   const run = (body, done) => async () => { if (await act({ opp_id: c.opp_id, ...body }, done)) $("sheet").close(); };
-  if (c.decision === null) return { main: ["다시 판정", run({ action: "rejudge" }, "다시 판정했습니다.")] };
+  if (c.decision === null) return { main: ["다시 판단하기", run({ action: "rejudge" }, "다시 판단했어요.")] };
   if (c.decision === "SILENT") {
-    return { main: ["벽에서 내리기", run({ action: "exclude" }, "벽에서 내렸습니다. 넘긴 공고에서 다시 볼 수 있습니다.")] };
+    return { main: ["벽에서 내리기", run({ action: "exclude" }, "벽에서 내렸어요. 알림에서 제외한 공고에서 다시 볼 수 있어요.")] };
   }
   if (c.decision === "HOLD") {
     if (c.draft?.status === "pending") return { main: ["메일 초안 보기", () => mail(c)] };
@@ -149,8 +152,8 @@ function actions(c, opened = false) {
     main: opened ? (c.url ? ["신청 페이지 열기", c.url] : ["신청 안내", () => applyGuide(c)])
       : [c.confirmed ? "준비 목록 보기" : "상세 보기", open],
     rest: [
-      ["이번 활동 제외", run({ action: "exclude" }, "이번 활동만 제외했습니다. 같은 유형의 다른 공고는 계속 알려 드립니다.")],
-      c.category && ["이 유형 추천 끄기", run({ action: "block" }, `${c.category} 추천을 껐습니다. 내 프로필에서 다시 켤 수 있습니다.`)],
+      ["이번 활동 제외", run({ action: "exclude" }, "이번 활동만 제외했어요. 같은 유형의 다른 공고는 계속 알려 드릴게요.")],
+      c.category && ["이 유형 추천 끄기", run({ action: "block" }, `${c.category} 추천을 껐어요. 내 프로필에서 다시 켤 수 있어요.`)],
     ].filter(Boolean),
   };
 }
@@ -159,22 +162,28 @@ const control = ([label, to], kind) => (typeof to === "string" ? link(label, to,
 
 /** 문의 메일의 승인과 거절. values 는 사용자가 초안 창에서 고친 문구다. */
 const rejectMail = (c) => async () => {
-  if (await act({ action: "reject", draft_id: c.draft.draft_id }, "문의를 보내지 않았습니다. 자격은 미확정으로 남겨 둡니다.")) $("sheet").close();
+  if (await act({ action: "reject", draft_id: c.draft.draft_id }, "문의를 보내지 않았어요. 지원 자격은 확인 전으로 남겨 둘게요.")) $("sheet").close();
+};
+/** 회신은 미리 준비해 둔 것만 온다. 이 문의에 올 회신이 있을 때만 받아 보라고 한다 */
+const sentMail = (c) => ({ state }) => {
+  if (!state.replay.reply_for.includes(c.opp_id)) return "문의를 보냈어요(시뮬레이션). 아직 주최 측 답이 오지 않았어요.";
+  return state.replay.only_replies ? "문의를 보냈어요(시뮬레이션). 아래에서 주최 측 회신을 받아 보세요."
+    : "문의를 보냈어요(시뮬레이션). 공고를 더 받다 보면 주최 측 회신도 도착해요.";
 };
 const approveMail = (c, values) => async () => {
-  if (await act({ action: "approve", draft_id: c.draft.draft_id, ...values() }, "문의를 보냈습니다(시뮬레이션). 아래에서 주최 측 회신을 받아 보세요.")) $("sheet").close();
+  if (await act({ action: "approve", draft_id: c.draft.draft_id, ...values() }, sentMail(c))) $("sheet").close();
 };
 
 const changed = (c) => Object.entries(c.changes)
   .filter(([k, v]) => v.old && k !== "eligibility")
-  .map(([k, v]) => `${MOVED[k]} ${readable(v.old)}에서 ${readable(v.new)}로 바뀌었습니다.`);
+  .map(([k, v]) => `${MOVED[k]} ${readable(v.old)}에서 ${readable(v.new)}로 바뀌었어요.`);
 
 function card(c) {
   const soon = c.days_left !== null && c.days_left >= 0 && c.days_left <= 3;
   const notes = changed(c);
   const { main, rest } = actions(c);
   if (c.question && !c.draft) notes.push(c.question);
-  if (c.similar.length) notes.push(`비슷한 공고(${c.similar.join(", ")})가 있지만 같은 활동인지 확실하지 않아 따로 보여 드립니다.`);
+  if (c.similar.length) notes.push(`비슷한 공고(${c.similar.join(", ")})가 있지만 같은 활동인지 확실하지 않아 따로 보여 드려요.`);
   return el("article", { class: `lit ${kind(c.decision)}${c.decision === "SILENT" ? " out" : fresh.has(c.opp_id) ? " on" : ""}` },
     el("button", { type: "button", class: "poster-button", "aria-label": `${c.title} 원문과 근거 보기`, onclick: () => detail(c) }, poster(c)),
     el("div", { class: "verdict" }, tag(c.decision), el("span", { class: soon ? "due soon" : "due" }, left(c))),
@@ -187,29 +196,38 @@ function card(c) {
 function renderWall() {
   const wall = $("wall");
   const x = wall.scrollLeft;
+  // 마감 전 공고만 벽에 건다. 맨 위 건수(web.py 의 screen_counts)도 같은 기준으로 센다
   const order = (c) => c.days_left ?? 9999;
   const open = S.cards.filter((c) => order(c) >= 0).sort((a, b) => order(a) - order(b));
   const gone = S.cards.filter((c) => order(c) < 0);
-  const arrived = S.week.length;
+  const seen = S.cards.length + S.silent.length;
 
   wall.classList.toggle("empty", !open.length);
-  wall.replaceChildren(...(open.length ? open.map(card) : [el("p", {}, arrived
-    ? "지금 불을 켤 만한 공고가 없습니다. 맞는 공고가 오면 여기에 포스터가 켜집니다."
-    : "아직 온 공고가 없습니다. 아래에서 다음 공고를 받아 보세요.")]));
+  wall.replaceChildren(...(open.length ? open.map(card) : [el("p", {}, seen
+    ? "지금은 알려 드릴 공고가 없어요. 맞는 공고가 오면 여기에 포스터가 켜져요."
+    : "아직 받은 공고가 없어요. 아래에서 다음 공고를 받아 보세요.")]));
   wall.scrollLeft = x;
   $("closed").replaceChildren(...(gone.length ? [el("details", {},
     el("summary", {}, `마감된 공고 ${gone.length}건`),
     el("div", { class: "row" }, gone.map((c) => button(plainTitle(c.title), () => detail(c)))))] : []));
   wall.querySelector(".on")?.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
+}
 
-  // 이번 주 요약: 온 공고 수와, 공고가 왔을 때 Agent 가 내린 판단별 건수
-  const count = { NOTIFY: 0, HOLD: 0, SILENT: 0, FAILED: 0 };
-  for (const w of S.week) count[w.decision || "FAILED"] += 1;
-  $("summary").replaceChildren(...(!arrived ? ["이번 주에 온 공고가 아직 없습니다"] : [
-    el("span", {}, `이번 주에 온 공고 ${arrived}건`),
-    el("span", { class: "counts" }, Object.keys(count).filter((k) => k !== "FAILED" || count[k])
-      .map((k) => el("span", { class: `tag ${kind(k)}` }, `${DECISION[k]} ${count[k]}건`))),
-  ]));
+const spark = () => el("span", { class: "spark", "aria-hidden": "true" }, "✦");
+
+/** 맨 위 인사와 건수. 건수는 공고가 도착했을 때가 아니라 지금 벽과 「알림에서 제외한 공고」에 보이는 것을 센다.
+ *  그래서 회신이나 제외로 판단이 바뀌면 바로 따라 바뀌고, 세 건수를 더하면 N 이 된다. */
+function renderSummary() {
+  const n = S.counts;
+  const total = n.NOTIFY + n.HOLD + n.SILENT + n.FAILED;
+  $("summary").replaceChildren(
+    el("h1", {}, S.nickname ? `안녕하세요, ${S.nickname} 님! ` : "안녕하세요! ", spark()),
+    ...(total ? [
+      el("p", { class: "count-line" }, "이번 주 공고 ", el("b", {}, `${total}건`), "을 확인했어요."),
+      el("p", {}, "지원 가능한 기회와 자격 확인이 필요한 공고를 정리했어요."),
+      el("div", { class: "counts" }, ["NOTIFY", "HOLD", "SILENT", "FAILED"].filter((k) => k !== "FAILED" || n[k])
+        .map((k) => el("span", { class: `tag ${kind(k)}` }, `${DECISION[k]} ${n[k]}건`))),
+    ] : [el("p", { class: "count-line" }, "아직 확인한 공고가 없어요. 아래에서 공고를 받아 보세요.")]));
 }
 
 function renderShelf() {
@@ -226,7 +244,7 @@ function renderShelf() {
 
   $("shelf").replaceChildren(...(S.silent.length ? [
     el("div", { class: "shelf-head" },
-      tag("SILENT"), el("h2", {}, `불을 켜지 않은 ${S.silent.length}건`),
+      el("h2", {}, `알림에서 제외한 공고 ${S.silent.length}건`),
       reasons.length > 1 && el("div", { class: "chips" }, chip(null, "전체"), reasons.map(([k, n]) => chip(k, `${WHY[k] || "기타"} ${n}`)))),
     el("div", { class: "shelf" }, rows.map((s) =>
       el("button", { type: "button", class: fresh.has(s.opp_id) ? "dim on" : "dim", onclick: () => silentDetail(s) },
@@ -234,16 +252,16 @@ function renderShelf() {
   ] : []));
 }
 
-// --- Agent 칸 ----------------------------------------------------------------------
+// --- Agent 칸 (화면 이름: Glimy 활동 기록) ----------------------------------------------
 // Deep Agents 가 들어올 자리. 지금은 장부에 남은 판단과 사용자의 행동을 시간 순으로 보여 준다.
 
 /** Agent 가 남긴 판단 하나를 한 줄로. */
 function did(f) {
-  if (f.code === "SILENT") return f.alert === "no_longer_available" ? "이제 지원할 수 없습니다" : `넘김: ${WHY[f.reason_code] || "알릴 필요가 없음"}`;
-  if (f.code === "FAILED") return "근거를 확인하지 못했습니다";
-  if (f.alert === "changed") return `${Object.keys(f.changes).filter((k) => MOVED[k]).map((k) => MOVED[k]).join(", ")} 바뀌어 다시 알립니다`;
-  if (f.code === "HOLD") return "지원 자격이 애매합니다";
-  return f.alert === "confirmed" ? "지원 자격이 확인됐습니다" : "지원할 수 있습니다";
+  if (f.code === "SILENT") return f.alert === "no_longer_available" ? "이제 지원할 수 없어요" : WHY[f.reason_code] || "알릴 필요가 없음";
+  if (f.code === "FAILED") return "근거를 확인하지 못했어요";
+  if (f.alert === "changed") return `${Object.keys(f.changes).filter((k) => MOVED[k]).map((k) => MOVED[k]).join(", ")} 바뀌어서 다시 알려 드려요`;
+  if (f.code === "HOLD") return "지원 자격을 확인해야 해요";
+  return f.alert === "confirmed" ? "지원 자격이 확인됐어요" : "지원할 수 있어요";
 }
 
 /** 프로필을 바꾸면 여러 공고를 한꺼번에 다시 본다. 한 줄로 묶는다. */
@@ -271,10 +289,10 @@ function entry(f) {
   const when = el("time", {}, `${day(f.at)} ${f.at.slice(11, 16)}`);
   const name = button(plainTitle(f.title), () => openNotice(f), "name");
   if (f.kind === "action") return el("li", { class: "mine" }, el("p", {}, ACTION[f.code] || f.code), name);
-  if (f.kind === "reminder") return el("li", {}, when, name, el("p", {}, `마감이 ${day(f.code)}입니다`));
+  if (f.kind === "reminder") return el("li", {}, when, name, el("p", {}, `마감이 ${day(f.code)}이에요`));
   if (f.kind === "recheck") {
     const moved = f.all.filter((x) => x.before !== x.code).length;
-    return el("li", {}, when, el("p", {}, `프로필이 바뀌어 공고 ${f.all.length}건을 다시 봤습니다. ${moved ? `${moved}건의 판단이 달라졌습니다.` : "달라진 판단은 없습니다."}`));
+    return el("li", {}, when, el("p", {}, `프로필이 바뀌어서 공고 ${f.all.length}건을 다시 봤어요. ${moved ? `${moved}건의 판단이 달라졌어요.` : "달라진 판단은 없어요."}`));
   }
   const from = f.trigger === "organizer_reply" ? "주최 측 회신" : f.source === "수신함" ? "붙여 넣은 글" : f.source;
   return el("li", { class: f.code === "SILENT" && !f.alert ? "quiet" : "" }, el("span", { class: "from" }, when, from), name, el("p", { class: "did" }, tag(f.code), did(f)));
@@ -282,7 +300,7 @@ function entry(f) {
 
 function renderAgent() {
   const feed = $("feed");
-  feed.replaceChildren(...(S.feed.length ? grouped(S.feed).map(entry) : [el("li", { class: "quiet" }, el("p", {}, "공고가 오면 어떻게 처리했는지 여기에 적습니다."))]));
+  feed.replaceChildren(...(S.feed.length ? grouped(S.feed).map(entry) : [el("li", { class: "quiet" }, el("p", {}, "공고가 오면 어떻게 처리했는지 여기에 적어 둘게요."))]));
   const waiting = S.cards.filter((c) => c.decision === "HOLD" && c.draft?.status === "pending");
   $("asks").replaceChildren(...(waiting.length ? [
     el("p", {}, "주최 측에 지원 자격을 물어볼까요?"),
@@ -294,17 +312,17 @@ function renderAgent() {
 function renderBar() {
   const r = S.replay;
   const step = () => act({ action: "step" }, ({ judged }) =>
-    !judged.length ? "마감이 가까운 공고를 확인했습니다." : judged.length > 1 ? `공고 ${judged.length}건을 다시 판단했습니다.` : outcome(judged[0]));
-  const all = () => act({ action: "play" }, ({ judged }) => `소식 ${judged.length}건을 확인했습니다.`);
-  const reset = () => act({ action: "reset" }, "벽을 비웠습니다. 공고를 하나씩 받아 보세요.");
-  const status = r.can_step ? `준비한 소식 ${r.total}건 중 ${r.done}건을 받았습니다.`
-    : r.waiting_reply ? "문의 메일을 보내면 주최 측 회신이 도착합니다." : "준비한 소식을 모두 받았습니다.";
-  const limited = S.limit?.reached ? ` 오늘 모델 요청 한도(${S.limit.limit}회)를 다 써서 지금은 키워드 규칙이 판단합니다.` : "";
+    !judged.length ? "마감이 가까운 공고를 확인했어요." : judged.length > 1 ? `공고 ${judged.length}건을 다시 판단했어요.` : outcome(judged[0]));
+  const all = () => act({ action: "play" }, ({ judged }) => `소식 ${judged.length}건을 확인했어요.`);
+  const reset = () => act({ action: "reset" }, "벽을 비웠어요. 공고를 하나씩 받아 보세요.");
+  const status = r.can_step ? `준비한 소식 ${r.total}건 중 ${r.done}건을 받았어요.`
+    : r.waiting_reply ? "문의 메일을 보내면 주최 측 회신이 도착해요." : "준비한 소식을 모두 받았어요.";
+  const limited = S.limit?.reached ? ` 오늘 모델 요청 한도(${S.limit.limit}회)를 다 써서 지금은 AI 대신 임시 키워드 규칙으로 판단해요.` : "";
   // 시연 예제와 실제 공고를 바꿔 본다. 실제 공고는 아직 임시 키워드 규칙이 판단하므로 바꿀 때 알려 준다
   const other = Object.keys(S.datasets).find((k) => k !== S.dataset);
   const name = (k) => S.datasets[k];
-  const swap = () => act({ action: "dataset", dataset: other }, `${name(other)}로 바꿨습니다.${
-    other === "field" && S.judge === "stub" ? " 판단은 아직 임시 키워드 규칙이 합니다." : ""}`);
+  const swap = () => act({ action: "dataset", dataset: other }, `${name(other)}로 바꿨어요.${
+    other === "field" && S.judge === "stub" ? STUB_NOTE : ""}`);
 
   $("bar").replaceChildren(
     el("div", { class: "clock" }, el("span", {}, "시연 시계"), el("b", {}, `${day(S.clock)}(${weekday(S.clock)}) ${S.clock.slice(11, 16)}`)),
@@ -317,6 +335,7 @@ function renderBar() {
 }
 
 function render() {
+  renderSummary();
   renderWall();
   renderShelf();
   renderAgent();
@@ -344,9 +363,9 @@ function historyOf(c) {
   const line = (t) => {
     if (t.kind === "judgment") return `${DECISION[t.code]}: ${readable(t.text)}`;
     if (t.kind === "action") return ACTION[t.code] || t.code;
-    if (t.kind === "repost") return `${t.text}에서 같은 공고가 다시 도착, 알리지 않음`;
-    if (Number(t.code) === 1) return `${t.text}에서 공고가 도착`;
-    return `${t.text}에서 바뀐 내용이 도착 (${Object.keys(t.detail).map((k) => FIELD[k]).join(", ")})`;
+    if (t.kind === "repost") return `${t.text}에서 같은 공고가 다시 와서 알리지 않았어요`;
+    if (Number(t.code) === 1) return `${t.text}에서 공고가 왔어요`;
+    return `${t.text}에서 바뀐 내용이 왔어요 (${Object.keys(t.detail).map((k) => FIELD[k]).join(", ")})`;
   };
   return el("details", {},
     el("summary", {}, "처리 이력"),
@@ -368,9 +387,9 @@ function detail(c, silent = null) {
     ["장소", c.location],
     ["받은 곳", [...new Set(c.sources)].join(", ")],
   ].filter(([, v]) => v);
-  const hint = repeated ? `${silent.source}에 올라온 글과 같은 활동이라 다시 알리지 않았습니다.`
-    : marked ? "형광펜을 친 문장을 보고 판단했습니다."
-    : "원문의 특정 문장이 아니라 내 프로필 설정에 따라 판단했습니다.";
+  const hint = repeated ? `${silent.source}에 올라온 글과 같은 활동이라 다시 알리지 않았어요.`
+    : marked ? "형광펜을 친 문장을 보고 판단했어요."
+    : "원문의 특정 문장이 아니라 내 프로필 설정에 따라 판단했어요.";
   const { main, rest } = silent ? {} : actions(c, true);
   const restore = async () => {
     let text;
@@ -408,7 +427,7 @@ async function silentDetail(s) {
   try {
     detail(await request(`/api/notice/${encodeURIComponent(s.opp_id)}`), s);
   } catch {
-    say("공고를 불러오지 못했습니다. 잠시 뒤 다시 눌러 주세요.", true);
+    say("공고를 불러오지 못했어요. 잠시 뒤 다시 눌러 주세요.", true);
   }
 }
 
@@ -421,13 +440,13 @@ function applyGuide(c) {
   const how = demo ? [] : c.original.map((s) => s.text).join("").split("\n").map((l) => l.trim())
     .filter((l) => /(신청|지원|접수|참가) ?(방법|처|하기)|신청 ?:|문의|홈페이지|누리집|https?:\/\//.test(l));
   const todo = c.checklist.filter((i) => !how.includes(i.quote)); // 위에서 보여 준 줄은 준비 목록에서 뺀다
-  const lead = demo ? "시연을 위해 만든 가상의 공고라 신청 페이지가 없습니다. 실제 공고에서는 같은 자리에서 주최 측 신청 페이지가 열립니다."
-    : from ? `${from} 신청 페이지로 바로 가는 버튼이 없습니다. 신청 방법은 원문에서 확인해 주세요.`
-    : "공고에 신청 페이지 주소가 없습니다. 신청 방법은 원문에서 확인해 주세요.";
+  const lead = demo ? "시연을 위해 만든 가상의 공고라 신청 페이지가 없어요. 실제 공고에서는 이 자리에서 주최 측 신청 페이지가 열려요."
+    : from ? `${from} 신청 페이지로 바로 가는 버튼이 없어요. 신청 방법은 원문에서 확인해 주세요.`
+    : "공고에 신청 페이지 주소가 없어요. 신청 방법은 원문에서 확인해 주세요.";
   // 아래 바의 「실제 공고로 보기」와 같은 동작이다
   const swap = async () => {
-    const note = real === "field" && S.judge === "stub" ? " 판단은 아직 임시 키워드 규칙이 합니다." : "";
-    if (await act({ action: "dataset", dataset: real }, `${S.datasets[real]}로 바꿨습니다.${note}`)) $("sheet").close();
+    const note = real === "field" && S.judge === "stub" ? STUB_NOTE : "";
+    if (await act({ action: "dataset", dataset: real }, `${S.datasets[real]}로 바꿨어요.${note}`)) $("sheet").close();
   };
   // 상세 화면으로 돌아간다. 붙여 넣은 글이면 원문이 보이는 곳까지 내려 준다
   const back = () => {
@@ -437,7 +456,7 @@ function applyGuide(c) {
   const list = (title, items) => el("fieldset", {}, el("legend", {}, title), el("ul", { class: "todo" }, items));
   sheet("form",
     el("h2", { id: "sheet-title" }, "신청 안내"),
-    el("p", {}, c.days_left !== null && c.days_left < 0 ? `마감일이 지난 공고입니다. ${lead}` : lead),
+    el("p", {}, c.days_left !== null && c.days_left < 0 ? `마감일이 지난 공고예요. ${lead}` : lead),
     how.length > 0 && list("원문에 적힌 신청 방법", how.map((l) => el("li", {}, l))),
     todo.length > 0 && list("준비 목록", todo.map((i) => el("li", {}, el("b", {}, readable(i.label)), el("span", {}, i.quote)))),
     el("div", { class: "row" },
@@ -459,7 +478,7 @@ function mail(c) {
   body.value = c.draft.body;
   sheet("form",
     el("h2", { id: "sheet-title" }, "문의 메일 초안"),
-    el("p", {}, "보내기 전에 고칠 수 있습니다. 발송과 회신은 시뮬레이션이며 실제 메일은 나가지 않습니다."),
+    el("p", {}, "보내기 전에 고칠 수 있어요. 발송과 회신은 시뮬레이션이라 실제 메일은 나가지 않아요."),
     field("mail-subject", "제목", subject),
     field("mail-body", "내용", body),
     el("div", { class: "row" },
@@ -472,7 +491,7 @@ $("composer").onsubmit = async (e) => {
   const text = $("paste").value.trim();
   if (!S || !text) return;
   // 대화창처럼 보여 질문을 적을 수 있다. 아직 답할 수 없으므로 공고로 처리하지 않고 알려 준다
-  if (text.length < 60 && !text.includes("\n")) return say("아직 질문에는 답하지 못합니다. 공고 글을 통째로 붙여 넣어 주세요.", true);
+  if (text.length < 60 && !text.includes("\n")) return say("아직 질문에는 답하지 못해요. 공고 글을 통째로 붙여 넣어 주세요.", true);
   const title = text.split("\n", 1)[0].trim().slice(0, 200);
   if (await act({ action: "inbox", title, text }, ({ judged }) => outcome(judged.at(-1)))) $("paste").value = "";
 };
@@ -482,8 +501,8 @@ const MAX_PDF = 10 * 1024 * 1024;
 /** PDF 공고 한 건을 올린다. 서버가 글을 꺼내 붙여 넣은 공고와 똑같이 판단한다. */
 function sendPdf(file) {
   if (!S || !file) return;
-  if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") return say("PDF 파일만 올릴 수 있습니다.", true);
-  if (file.size > MAX_PDF) return say("PDF는 10MB까지 올릴 수 있습니다.", true);
+  if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") return say("PDF 파일만 올릴 수 있어요.", true);
+  if (file.size > MAX_PDF) return say("PDF는 10MB까지 올릴 수 있어요.", true);
   act(file, ({ judged }) => outcome(judged.at(-1)), "/api/pdf");
 }
 
@@ -528,6 +547,9 @@ function profile() {
   const grad = select(graduationMonths(p.expected_graduation), p.expected_graduation, month);
   const major = el("input", { type: "text", maxlength: "60" });
   major.value = p.major;
+  // 부르는 이름은 판정 프로필과 따로 저장한다(web.py 의 DEFAULT_NICKNAME, 아래 remember). 계정이 생기면 계정의 닉네임이 된다
+  const nickname = el("input", { type: "text", maxlength: String(NICK_MAX), autocomplete: "nickname", placeholder: "예: 란신", "aria-describedby": "pf-nickname-hint" });
+  nickname.value = S.nickname;
   const periods = el("div", { class: "periods" });
   const addPeriod = (x = {}) => {
     const row = el("div", {},
@@ -543,8 +565,11 @@ function profile() {
     const checked = (name) => [...e.target.querySelectorAll(`[name=${name}]:checked`)].map((i) => i.value);
     const ranges = [...periods.children].map((r) => [...r.querySelectorAll("input")].map((i) => i.value)).filter(([a, b]) => a || b);
     if (ranges.some(([a, b]) => !a || !b)) return say("참여할 수 없는 기간은 시작과 끝을 모두 골라 주세요.", true);
+    const named = tidyName(nickname.value);
+    const renamed = named !== S.nickname;
     const out = await act({
       action: "profile",
+      nickname: named,
       profile: {
         degree: degree.value,
         status: status.value,
@@ -556,11 +581,21 @@ function profile() {
         unavailable_periods: ranges.map(([start, end]) => ({ start, end })),
       },
     });
-    if (out) profileResult(out.judged.filter((j) => j.before !== j.decision));
+    if (!out) return;
+    remember(S.nickname); // 지운 이름도 빈 값으로 적어 둔다. 서버가 장부를 잃어도 기본 이름으로 돌아가지 않게
+    // 이름을 바꿨는데 판단이 바뀐 공고는 없으면, 결과 창 대신 짧게 알려 준다
+    const moved = out.judged.filter((j) => j.before !== j.decision);
+    if (renamed && !moved.length) {
+      $("sheet").close();
+      return say(S.nickname ? `이제 ${S.nickname} 님이라고 부를게요.` : "이제 이름 없이 인사할게요.");
+    }
+    profileResult(moved);
   };
   sheet("form", el("form", { onsubmit },
     el("h2", { id: "sheet-title" }, "내 프로필"),
-    el("p", {}, "한 번만 적어 두면 됩니다. 바꾸면 마감 전 공고를 새 조건으로 다시 판단합니다."),
+    el("p", {}, "한 번만 적어 두면 돼요. 바꾸면 마감 전 공고를 새 조건으로 다시 판단해요."),
+    field("pf-nickname", "부르는 이름", nickname),
+    el("p", { class: "hint", id: "pf-nickname-hint" }, "첫 화면 인사에만 써요. 지원 자격 판단에는 쓰지 않아요."),
     el("div", { class: "cols" },
       el("div", {}, field("pf-degree", "학위 과정", degree)),
       el("div", {}, field("pf-status", "학적 상태", status)),
@@ -570,12 +605,12 @@ function profile() {
     el("fieldset", {}, el("legend", {}, "갈 수 있는 지역 (고르지 않으면 제한 없음)"), picks("regions", REGIONS, p.regions)),
     el("fieldset", {}, el("legend", {}, "추천을 끈 유형"), picks("blocked", CATEGORIES, p.blocked_types)),
     el("fieldset", {}, el("legend", {}, "참여할 수 없는 기간"), periods, button("기간 추가", () => addPeriod())),
-    el("div", { class: "row" }, el("button", { type: "submit", class: "solid" }, "저장하고 다시 판단"))));
+    el("div", { class: "row" }, el("button", { type: "submit", class: "solid" }, "저장하고 추천 업데이트"))));
 }
 
 function profileResult(moved) {
   sheet("form",
-    el("h2", { id: "sheet-title" }, moved.length ? `공고 ${moved.length}건의 판단이 바뀌었습니다` : "판단이 바뀐 공고는 없습니다"),
+    el("h2", { id: "sheet-title" }, moved.length ? `공고 ${moved.length}건의 판단이 바뀌었어요` : "판단이 바뀐 공고는 없어요"),
     el("p", {}, `저장한 프로필: ${me(S.profile)}`),
     moved.length > 0 && el("ul", { class: "moved" }, moved.map((j) => el("li", {},
       el("b", {}, plainTitle(j.title)),
@@ -597,7 +632,7 @@ function tabs() {
     agent: () => $("agent").scrollIntoView({ block: "start", behavior: motion() }),
   };
 
-  // 화면 위에서 15% 되는 곳의 가는 띠에 걸린 칸이 지금 보는 칸이다. 맨 아래까지 내리면 마지막 칸인 Agent 를 표시한다
+  // 화면 위에서 15% 되는 곳의 가는 띠에 걸린 칸이 지금 보는 칸이다. 맨 아래까지 내리면 마지막 칸인 활동 기록을 표시한다
   const zones = [[document.querySelector(".top"), "wall"], [$("wall"), "wall"], [$("closed"), "wall"], [$("shelf"), "shelf"], [$("agent"), "agent"]];
   const seen = new Set();
   let end = false;
@@ -638,6 +673,38 @@ function tabs() {
 }
 tabs();
 
+// --- 부르는 이름: 로그인이 없는 동안의 임시 방법 ----------------------------------------
+// 이름은 서버 장부(meta)에 두지만 Render 무료 서버는 잠들거나 다시 올릴 때 장부를 지운다. 그래서 브라우저에도 적어 두고,
+// 장부에 저장한 이름이 없으면(nickname_saved) 화면을 열 때 한 번 되살려 보낸다. 계정이 생기면 계정의 닉네임으로 바꾸고 지운다.
+
+const NICK_KEY = "glimy.nickname";
+const NICK_MAX = 20; // web.py 의 NICKNAME_MAX, clean_nickname 과 같은 기준
+const NICK_BAD = /[\u0000-\u001f\u007f-\u009f\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/;
+const tidyName = (v) => v.replace(/\s+/g, " ").trim();
+
+function remember(name) {
+  try { localStorage.setItem(NICK_KEY, name); } catch { /* 저장소를 막은 브라우저에서는 서버 장부에만 남긴다 */ }
+}
+
+function forget() {
+  try { localStorage.removeItem(NICK_KEY); } catch { /* 위와 같다 */ }
+}
+
+async function revive() {
+  let kept = null;
+  try { kept = localStorage.getItem(NICK_KEY); } catch { return; }
+  if (kept === null || S.nickname_saved) return;
+  const name = tidyName(kept);
+  if ([...name].length > NICK_MAX || NICK_BAD.test(name)) return forget();
+  if (name === S.nickname) return;
+  try {
+    S = (await request("/api/act", { action: "nickname", nickname: name })).state;
+    renderSummary();
+  } catch (e) {
+    if (!(e instanceof TypeError)) forget(); // 서버가 받지 않는 이름이면 버린다. 연결이 안 됐을 때는 다음에 다시 해 본다
+  }
+}
+
 // --- 시작 ------------------------------------------------------------------------
 
 $("open-profile").onclick = () => S && profile();
@@ -650,6 +717,6 @@ $("sheet").addEventListener("click", (e) => {
 $("sheet").addEventListener("close", () => document.body.append($("toast")));
 
 request("/api/state").then(
-  (s) => { S = s; render(); },
-  () => { $("summary").textContent = "공고를 불러오지 못했습니다. 새로 고침해 주세요."; },
+  (s) => { S = s; render(); revive(); },
+  () => { $("summary").replaceChildren(el("h1", {}, "안녕하세요! ", spark()), el("p", { class: "count-line" }, "공고를 불러오지 못했어요. 새로 고침해 주세요.")); },
 );

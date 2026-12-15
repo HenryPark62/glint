@@ -45,6 +45,10 @@ WEB = ROOT / "web"
 COOKIE = "glint_sid"
 KEEP_SECONDS = 24 * 3600
 MAX_SESSIONS = 300
+# 첫 화면 인사에 쓰는 부르는 이름. 아직 계정이 없어서 접속자 장부의 meta(nickname)에 둔다.
+# 판정 프로필(Profile)에는 넣지 않으므로 판정기는 이 이름을 받지 않는다. 로그인·회원 가입이 생기면 계정의 닉네임으로 옮긴다.
+DEFAULT_NICKNAME = "란신"
+NICKNAME_MAX = 20
 
 app = FastAPI(title="Glimy", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(GZipMiddleware, minimum_size=1000)
@@ -175,8 +179,23 @@ def state(db: Ledger) -> dict:
     replies = r.waiting_replies()
     left, waiting = len(r.pending()), len(replies)
     # 승인한 문의의 회신이 있을 때만 받을 수 있다. 회신을 준비하지 않은 문의를 보내고 누르면 아무것도 오지 않는다
-    sent = any(r.reply_ready(e) for e in replies)
+    ready = [e for e in replies if r.reply_ready(e)]
+    sent = bool(ready)
     silent_now = {j["opp_id"] for j in db.current_judgments() if j["decision"] == "SILENT"}
+    # 알렸다가 지원할 수 없게 된 공고는 조용히 지우지 않고 카드로 남긴다
+    cards = [
+        _card(db, j, today)
+        for j in db.current_judgments()
+        if j["decision"] != "SILENT" or j["alert"] == "no_longer_available"
+    ]
+    silent = [
+        {
+            **{k: s[k] for k in ("judgment_id", "opp_id", "title", "source", "original", "reason_code", "reason", "at")},
+            "quotes": [x["quote"] for x in s["evidence"]],
+            "can_restore": s["reason_code"] == "excluded_by_user" and s["opp_id"] in silent_now,
+        }
+        for s in db.silent_log()
+    ]
     return {
         "clock": db.clock,
         "judge": judge.name,
@@ -189,24 +208,33 @@ def state(db: Ledger) -> dict:
             "can_step": left > waiting or (waiting > 0 and sent),
             "waiting_reply": waiting > 0 and not sent,
             "only_replies": left == waiting,
+            # 지금 회신이 올 수 있는 공고. 문의를 승인했고 그 문의의 회신을 준비해 둔 것만
+            "reply_for": sorted({r.pipeline._reply_target(e)[1] for e in ready}),
         },
         "week": db.week_arrivals(),
-        # 알렸다가 지원할 수 없게 된 공고는 조용히 지우지 않고 카드로 남긴다
-        "cards": [
-            _card(db, j, today)
-            for j in db.current_judgments()
-            if j["decision"] != "SILENT" or j["alert"] == "no_longer_available"
-        ],
-        "silent": [
-            {
-                **{k: s[k] for k in ("judgment_id", "opp_id", "title", "source", "original", "reason_code", "reason", "at")},
-                "quotes": [x["quote"] for x in s["evidence"]],
-                "can_restore": s["reason_code"] == "excluded_by_user" and s["opp_id"] in silent_now,
-            }
-            for s in db.silent_log()
-        ],
+        "cards": cards,
+        "silent": silent,
+        "counts": screen_counts(cards, silent),
         "feed": db.feed(),
         "profile": db.profile()[1].model_dump(mode="json"),
+        "nickname": db.get_meta("nickname", DEFAULT_NICKNAME),
+        # 이 장부에 이름을 저장한 적이 있는지. 없으면 화면이 브라우저에 적어 둔 이름을 한 번 되살려 보낸다(app.js)
+        "nickname_saved": _saved_nickname(db) is not None,
+    }
+
+
+def screen_counts(cards: list[dict], silent: list[dict]) -> dict:
+    """맨 위 인사의 건수. 공고가 도착했을 때의 판단이 아니라 지금 화면에 보이는 것을 센다.
+
+    알림·보류는 벽에 걸린 카드(마감 전), 침묵은 「알림에서 제외한 공고」 칸의 항목 수다. app.js 의 renderWall 과 같은 기준이다.
+    정정 공고는 원래 공고와 카드 하나로 합쳐지고, 회신·제외·프로필 변경으로 판단이 바뀌면 바로 따라 바뀐다.
+    """
+    wall = [c for c in cards if c["days_left"] is None or c["days_left"] >= 0]
+    return {
+        "NOTIFY": sum(c["decision"] == "NOTIFY" for c in wall),
+        "HOLD": sum(c["decision"] == "HOLD" for c in wall),
+        "SILENT": len(silent),
+        "FAILED": sum(c["decision"] is None for c in wall),
     }
 
 
@@ -218,7 +246,10 @@ class Act(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    action: Literal["step", "play", "reset", "dataset", "approve", "reject", "exclude", "restore", "rejudge", "block", "inbox", "profile"]
+    action: Literal[
+        "step", "play", "reset", "dataset", "approve", "reject", "exclude", "restore", "rejudge", "block", "inbox", "profile",
+        "nickname",
+    ]
     dataset: Optional[str] = Field(None, max_length=20)
     opp_id: Optional[str] = Field(None, max_length=40)
     draft_id: Optional[int] = None
@@ -227,11 +258,12 @@ class Act(BaseModel):
     title: Optional[str] = Field(None, max_length=200)
     text: Optional[str] = Field(None, max_length=20000)
     profile: Optional[Profile] = None
+    nickname: Optional[str] = Field(None, max_length=60)  # 앞뒤 공백을 지운 뒤 NICKNAME_MAX 자까지
 
 
 def _notice_id(db: Ledger, a: Act) -> str:
     if not a.opp_id or db.notice(a.opp_id) is None:
-        raise ValueError("공고를 찾을 수 없습니다")
+        raise ValueError("공고를 찾을 수 없어요")
     return a.opp_id
 
 
@@ -240,7 +272,7 @@ INBOX_LIMIT = 30
 
 def _add_notice(db: Ledger, p: Pipeline, title: str, text: str, source: str) -> None:
     if db.one("SELECT COUNT(*) AS n FROM events WHERE origin='inbox'")["n"] >= INBOX_LIMIT:
-        raise ValueError(f"체험판에서는 공고를 {INBOX_LIMIT}건까지 넣을 수 있습니다")
+        raise ValueError(f"체험판에서는 공고를 {INBOX_LIMIT}건까지 넣을 수 있어요")
     p.add_to_inbox(NoticePayload(title=title, raw_text=text, source=source))
 
 
@@ -250,18 +282,48 @@ def _inbox(db: Ledger, p: Pipeline, a: Act) -> None:
     _add_notice(db, p, a.title.strip(), a.text, "수신함")
 
 
-def _profile(p: Pipeline, a: Act) -> None:
+# 부르는 이름에 쓸 수 없는 글자: 제어 문자와, 글자 방향을 몰래 바꾸는 보이지 않는 문자
+_NOT_PLAIN = re.compile(r"[\x00-\x1f\x7f-\x9f\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]")
+
+
+def clean_nickname(raw: str) -> str:
+    """부르는 이름을 다듬는다. 빈 이름도 된다(인사에서 이름을 빼고 부른다)."""
+    name = re.sub(r"\s+", " ", raw).strip()
+    if _NOT_PLAIN.search(name):
+        raise ValueError("부르는 이름에는 보통 글자만 쓸 수 있어요")
+    if len(name) > NICKNAME_MAX:
+        raise ValueError(f"부르는 이름은 {NICKNAME_MAX}자까지 쓸 수 있어요")
+    return name
+
+
+def _saved_nickname(db: Ledger) -> Optional[str]:
+    r = db.one("SELECT value FROM meta WHERE key='nickname'")
+    return r["value"] if r else None
+
+
+def _set_nickname(db: Ledger, raw: Optional[str]) -> None:
+    """부르는 이름만 저장한다. 판정 프로필과 따로 두므로 판정기에는 가지 않고, 다시 판단할 공고도 없다."""
+    if raw is None:
+        raise ValueError("부르는 이름을 입력해 주세요")
+    name = clean_nickname(raw)
+    with db.tx():
+        db.set_meta("nickname", name)
+
+
+def _profile(db: Ledger, p: Pipeline, a: Act) -> None:
     if a.profile is None:
         raise ValueError("프로필을 입력해 주세요")
     if any(x.end < x.start for x in a.profile.unavailable_periods):
-        raise ValueError("참여할 수 없는 기간의 끝 날짜가 시작 날짜보다 빠릅니다")
+        raise ValueError("참여할 수 없는 기간의 끝 날짜가 시작 날짜보다 빨라요")
+    if a.nickname is not None:  # 이름이 잘못됐으면 여기서 멈추고 프로필도 저장하지 않는다
+        _set_nickname(db, a.nickname)
     p.update_profile(a.profile)
 
 
 def _block(db: Ledger, p: Pipeline, a: Act) -> None:
     category = db.notice(_notice_id(db, a)).category
     if not category:
-        raise ValueError("유형이 없는 공고입니다")
+        raise ValueError("유형이 없는 공고예요")
     p.block_type(category, a.opp_id)
 
 
@@ -281,7 +343,7 @@ def _reset(db: Ledger, r: Replayer) -> None:
 def _switch(db: Ledger, key: Optional[str]) -> None:
     """다른 공고 묶음으로 바꾼다. 끝까지 받아 둔 장부를 덮어써서, 바꿀 때마다 판정기를 다시 부르지 않는다."""
     if key not in DATASETS:
-        raise ValueError("없는 공고 묶음입니다")
+        raise ValueError("없는 공고 묶음이에요")
     with _guard:
         seed = _seed_ledger(key)
     with Ledger(seed, readonly=True) as src:
@@ -306,7 +368,7 @@ def get_notice(opp_id: str, request: Request, response: Response) -> dict:
     with session(request, response) as db:
         j = db.current_judgment(opp_id)
         if j is None:
-            raise HTTPException(404, "공고를 찾을 수 없습니다")
+            raise HTTPException(404, "공고를 찾을 수 없어요")
         return _card(db, j, datetime.fromisoformat(db.clock).date())
 
 
@@ -332,13 +394,18 @@ def _act(db: Ledger, a: Act) -> dict:
         "rejudge": lambda: p.rejudge(_notice_id(db, a)),
         "block": lambda: _block(db, p, a),
         "inbox": lambda: _inbox(db, p, a),
-        "profile": lambda: _profile(p, a),
+        "profile": lambda: _profile(db, p, a),
+        "nickname": lambda: _set_nickname(db, a.nickname),
     }
     if a.action in ("reset", "dataset"):  # 장부를 통째로 바꾸므로 판단이 달라진 공고를 따로 세지 않는다
+        nickname = _saved_nickname(db)  # 부르는 이름은 장부를 바꿔도 그대로 둔다
         try:
             run[a.action]()
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
+        if nickname is not None:
+            with db.tx():
+                db.set_meta("nickname", nickname)
         return {"judged": [], "state": state(db)}
     return _changes(db, run[a.action])
 
@@ -374,12 +441,12 @@ async def upload_pdf(request: Request, response: Response) -> dict:
     """PDF 공고 한 건을 받는다. 글을 꺼내 붙여 넣은 공고와 똑같이 판단한다. 본문은 파일 그대로(application/pdf)."""
     size = request.headers.get("content-length", "")
     if size.isdigit() and int(size) > pdf.MAX_BYTES:
-        raise HTTPException(413, "PDF는 10MB까지 올릴 수 있습니다")
+        raise HTTPException(413, "PDF는 10MB까지 올릴 수 있어요")
     data = bytearray()
     async for chunk in request.stream():
         data += chunk
         if len(data) > pdf.MAX_BYTES:
-            raise HTTPException(413, "PDF는 10MB까지 올릴 수 있습니다")
+            raise HTTPException(413, "PDF는 10MB까지 올릴 수 있어요")
     return await run_in_threadpool(_add_pdf, request, response, bytes(data))
 
 

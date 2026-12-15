@@ -81,9 +81,9 @@ class Pipeline:
             arrival = self.db.one(sql, event.event_id)
         opp_id, match, version = arrival["opp_id"], arrival["match"], arrival["version"]
         if match == "duplicate":
-            reason = f"이미 받은 공고와 같은 활동이며 바뀐 내용이 없습니다 (경로: {arrival['source']})."
+            reason = f"이미 받은 공고와 같은 활동이고 바뀐 내용이 없어요 (경로: {arrival['source']})."
         elif match == "stale_repost":
-            reason = f"정정되기 전 내용이 다시 올라온 글입니다 (경로: {arrival['source']})."
+            reason = f"정정되기 전 내용이 다시 올라온 글이에요 (경로: {arrival['source']})."
         else:
             row = self.db.one("SELECT changes FROM notice_versions WHERE opp_id=? AND version=?", opp_id, version)
             return self._evaluate(event, opp_id, row["changes"])
@@ -97,11 +97,11 @@ class Pipeline:
         """
         p = NoticePayload(**event.payload)
         if len(p.raw_text) > MAX_RAW_CHARS:
-            raise ValueError(f"원문이 너무 깁니다 ({len(p.raw_text)}자, 상한 {MAX_RAW_CHARS}자)")
+            raise ValueError(f"원문이 너무 길어요 ({len(p.raw_text)}자, 상한 {MAX_RAW_CHARS}자)")
         raw = clean_text(p.raw_text)
         spans = make_spans(raw)
         if not spans:
-            raise ValueError("원문이 비어 있습니다")
+            raise ValueError("원문이 비어 있어요")
         ref = date.fromisoformat(now[:10])
         new = Notice(
             opp_id="",
@@ -242,10 +242,10 @@ class Pipeline:
         pv, profile = self.db.profile()
 
         if self.db.is_excluded(opp_id):
-            self._finalize_silent(event, opp_id, "excluded_by_user", "이번 활동을 제외했습니다.", changes=changes)
+            self._finalize_silent(event, opp_id, "excluded_by_user", "이번 활동을 제외했어요.", changes=changes)
             return f"{opp_id} SILENT · excluded_by_user"
         if notice.category and notice.category in profile.blocked_types:
-            why = f"'{notice.category}' 유형 추천을 껐습니다."
+            why = f"'{notice.category}' 유형 추천을 껐어요."
             self._finalize_silent(event, opp_id, "type_blocked", why, changes=changes)
             return f"{opp_id} SILENT · type_blocked"
 
@@ -296,8 +296,8 @@ class Pipeline:
                 return f"{opp_id} {result.decision.value} · {result.reason_code}"
 
         failed = {
-            "unverified": "판단 근거를 원문에서 확인하지 못했습니다.",
-            "error": "판정 중 오류가 발생했습니다.",
+            "unverified": "판단 근거를 원문에서 확인하지 못했어요.",
+            "error": "판단하는 중에 오류가 났어요.",
         }
         with self.db.tx():
             self._insert_judgment(
@@ -425,7 +425,7 @@ class Pipeline:
     def _pending_draft(self, draft_id: int) -> dict:
         d = self.db.one("SELECT * FROM drafts WHERE draft_id=?", draft_id)
         if d is None or d["status"] != "pending":
-            raise ValueError("이미 처리했거나 새 판단으로 바뀐 초안입니다")
+            raise ValueError("이미 처리했거나 새 판단으로 바뀐 초안이에요")
         return d
 
     def approve_draft(self, draft_id: int, subject: Optional[str] = None, body: Optional[str] = None) -> None:

@@ -59,18 +59,18 @@ class RuleStubJudge:
         period_ev = find(r"(활동|대회|행사|프로그램|진행)\s*(기간|일정|일시)", "period")[:1]
 
         if deadline and deadline < date.fromisoformat(ctx.now[:10]):
-            return silent("closed", f"접수가 {deadline}에 마감되었습니다.", deadline_ev)
+            return silent("closed", f"접수가 {deadline}에 마감됐어요.", deadline_ev)
         if p.interests and notice["category"] and notice["category"] not in p.interests:
-            return silent("interest_mismatch", f"관심 유형이 아닌 활동({notice['category']})입니다.", [])
+            return silent("interest_mismatch", f"관심 유형이 아닌 활동({notice['category']})이에요.", [])
         if period:
             for busy in p.unavailable_periods:
                 if period.overlaps(busy):
-                    why = f"활동 기간이 참여 불가 기간({busy.start} ~ {busy.end})과 겹칩니다."
+                    why = f"활동 기간이 참여할 수 없는 기간({busy.start} ~ {busy.end})과 겹쳐요."
                     return silent("schedule_conflict", why, period_ev)
         loc = notice["location"]
         if p.regions and loc and not any(r in loc for r in p.regions):
             where = find(r"장소|지역", "location")[:1]
-            return silent("region_mismatch", f"활동 장소({loc})가 가능 지역 밖입니다.", where)
+            return silent("region_mismatch", f"활동 장소({loc})가 갈 수 있는 지역 밖이에요.", where)
 
         elig = [s for s in spans if ELIGIBILITY.search(s["text"]) and s["text"] != notice["title"]]
         elig_ev = [ev(s, "eligibility") for s in elig]
@@ -84,7 +84,7 @@ class RuleStubJudge:
                 if re.search(r"참여|지원|참가", s["text"]) and ("가능" in s["text"] or negative):
                     verdict = not negative
                     code = "all_match" if verdict else "ineligible"
-                    why = f"주최 측 회신에서 참여할 수 {'있다' if verdict else '없다'}고 확인했습니다."
+                    why = f"주최 측 회신에서 참여할 수 {'있다' if verdict else '없다'}고 확인했어요."
                     elig_ev.append(
                         Evidence(
                             source_type="organizer_reply",
@@ -100,7 +100,7 @@ class RuleStubJudge:
         if verdict is None:
             if code == "profile_incomplete":
                 action = NextAction(
-                    type="ask_user", question="졸업 예정 시기가 언제인가요? 프로필에 입력하면 다시 판단합니다."
+                    type="ask_user", question="졸업 예정 시기가 언제인가요? 내 프로필에 적어 주시면 다시 판단할게요."
                 )
             else:
                 action = NextAction(type="inquiry", draft=self._draft(notice, elig, p, period))
@@ -133,34 +133,34 @@ class RuleStubJudge:
     def _eligibility(text: str, p: Profile, period: Optional[Period]) -> tuple[Optional[bool], str, str]:
         """(지원 가능 여부, 사유 코드, 설명). 판단할 수 없으면 None."""
         if not text:
-            return None, "eligibility_not_stated", "공고에 지원 자격이 적혀 있지 않습니다."
+            return None, "eligibility_not_stated", "공고에 지원 자격이 적혀 있지 않아요."
         grad = p.degree != "학부"
         major = re.search(r"([가-힣]+?)(?:학과|학)?\s*전공자만", text)
         if major and major[1] not in p.major:
-            return False, "major_mismatch", f"{major[1]} 전공자만 지원할 수 있습니다."
+            return False, "major_mismatch", f"{major[1]} 전공자만 지원할 수 있어요."
         if p.status == "휴학" and re.search(r"휴학생[^,/]*(불가|제외)", text):
-            return False, "ineligible", "휴학생은 지원할 수 없습니다."
+            return False, "ineligible", "휴학생은 지원할 수 없어요."
         if grad and re.search(r"학부\s*재학생만|학부생만", text):
-            return False, "ineligible", "학부 재학생만 지원할 수 있습니다."
+            return False, "ineligible", "학부 재학생만 지원할 수 있어요."
         if not grad and re.search(r"대학원생만", text):
-            return False, "ineligible", "대학원생만 지원할 수 있습니다."
+            return False, "ineligible", "대학원생만 지원할 수 있어요."
         if "누구나" in text or re.search(r"졸업\s*예정자[^,/]*(포함|가능)", text):
-            return True, "all_match", "공고의 지원 자격에 내 학적이 포함됩니다."
+            return True, "all_match", "공고의 지원 자격에 내 학적이 포함돼요."
         if "재학생" in text and period:
             if p.expected_graduation is None:
-                return None, "profile_incomplete", "활동 기간에 재학 중인지 확인하려면 졸업 예정 시기가 필요합니다."
+                return None, "profile_incomplete", "활동 기간에도 재학 중인지 확인하려면 졸업 예정 시기가 필요해요."
             y, m = map(int, p.expected_graduation.split("-"))
             if period.end > date(y, m, monthrange(y, m)[1]):
                 why = (
-                    "지원 시점에는 재학생이지만 활동 기간이 졸업 이후입니다. "
-                    "졸업 예정자의 참여 가능 여부는 공고에 명시되어 있지 않습니다."
+                    "지원할 때는 재학생이지만 활동 기간은 졸업 이후예요. "
+                    "졸업 예정자도 참여할 수 있는지는 공고에 나와 있지 않아요."
                 )
                 return None, "eligibility_unclear", why
         if grad and "대학원" not in text:
-            return None, "eligibility_unclear", "대학원생이 포함되는지 공고에 명시되어 있지 않습니다."
+            return None, "eligibility_unclear", "대학원생도 지원할 수 있는지 공고에 나와 있지 않아요."
         if p.status == "휴학" and "휴학" not in text:
-            return None, "eligibility_unclear", "휴학생이 포함되는지 공고에 명시되어 있지 않습니다."
-        return True, "all_match", "공고의 지원 자격에 내 학적이 포함됩니다."
+            return None, "eligibility_unclear", "휴학생도 지원할 수 있는지 공고에 나와 있지 않아요."
+        return True, "all_match", "공고의 지원 자격에 내 학적이 포함돼요."
 
     @staticmethod
     def _draft(notice: dict, elig: list[dict], p: Profile, period: Optional[Period]) -> InquiryDraft:
