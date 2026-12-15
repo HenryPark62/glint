@@ -64,7 +64,8 @@ button { border: 0; background: none; cursor: pointer; text-align: start; }
 /* 위쪽 */
 .top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; padding: 24px var(--side) 18px; }
 .brand { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
-.top h1 { flex: 1 1 280px; font-size: 17px; font-weight: 500; }
+.top h1 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; flex: 1 1 280px; font-size: 17px; font-weight: 500; }
+.top h1 .counts { display: flex; flex-wrap: wrap; gap: 6px; }
 .top .outline { min-height: 44px; }
 
 /* 공고 벽 */
@@ -159,6 +160,8 @@ summary { padding: 10px 0; color: var(--ink-2); font-weight: 600; cursor: pointe
 }
 .composer textarea::placeholder { color: var(--ink-3); opacity: 1; }
 .composer .outline { grid-column: 2; min-height: 44px; font-size: 15px; }
+.composer .plain { grid-column: 1; justify-self: start; min-height: 44px; font-size: 15px; }
+.composer.drop textarea { border-color: var(--primary); border-style: dashed; background: var(--bg); }
 @media (max-width: 1023px) {
   .feed { max-height: 300px; }
 }

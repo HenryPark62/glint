@@ -140,6 +140,49 @@ def test_inbox(visitor):
     assert "공고 제목" in act(c, "inbox", 400, title=" ", text="")["detail"]
 
 
+def make_pdf(lines):
+    """글자층이 있는 한 쪽짜리 PDF. 기본 글꼴만 써서 영문으로 만든다."""
+    content = "BT /F1 12 Tf 72 720 Td 14 TL " + " ".join(f"({x}) Tj T*" for x in lines) + " ET"
+    objs = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        f"<< /Length {len(content)} >>\nstream\n{content}\nendstream",
+    ]
+    out, offsets = b"%PDF-1.4\n", []
+    for i, o in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += f"{i} 0 obj\n{o}\nendobj\n".encode()
+    xref = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode()
+    out += b"".join(f"{n:010d} 00000 n \n".encode() for n in offsets)
+    return out + f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+
+
+def upload(c, data, status=200):
+    r = c.post("/api/pdf", content=data, headers={"content-type": "application/pdf"})
+    assert r.status_code == status, r.text
+    return r.json()
+
+
+def test_pdf_upload(visitor):
+    c = visitor()
+    out = upload(c, make_pdf(["Global Startup Camp 2027", "Open to all university students.", "Apply by 2027-01-20."]))
+    assert [j["title"] for j in out["judged"]] == ["Global Startup Camp 2027"]
+    assert out["state"]["feed"][-1]["source"] == "PDF 파일"
+    opp = out["judged"][0]["opp_id"]
+    assert "Apply by 2027-01-20." in "".join(x["text"] for x in c.get(f"/api/notice/{opp}").json()["original"])
+
+
+def test_pdf_upload_explains_what_it_cannot_read(visitor):
+    c = visitor()
+    assert "PDF 파일이 아닙니다" in upload(c, b"hello", status=400)["detail"]
+    assert "스캔한 PDF" in upload(c, make_pdf([]), status=400)["detail"]
+    assert "10MB" in upload(c, b"%PDF-" + b"0" * web.pdf.MAX_BYTES, status=413)["detail"]
+    assert c.get("/api/state").json()["feed"] == []
+
+
 @pytest.mark.parametrize(
     "body",
     [

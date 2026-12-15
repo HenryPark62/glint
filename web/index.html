@@ -30,7 +30,9 @@
   <div id="asks" class="asks" aria-label="결정할 일"></div>
   <form id="composer" class="composer">
     <label for="paste">공고 확인 맡기기</label>
-    <textarea id="paste" rows="3" maxlength="20000" required placeholder="단톡방 글이나 메일로 받은 공고를 그대로 붙여 넣으세요"></textarea>
+    <textarea id="paste" rows="3" maxlength="20000" required placeholder="단톡방 글이나 메일로 받은 공고를 그대로 붙여 넣으세요. PDF 파일은 여기에 끌어다 놓아도 됩니다"></textarea>
+    <input type="file" id="pdf" accept="application/pdf,.pdf" hidden>
+    <button type="button" class="plain" id="open-pdf">PDF 올리기</button>
     <button type="submit" class="outline">확인하기</button>
   </form>
 </aside>

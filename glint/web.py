@@ -18,11 +18,13 @@ from pathlib import Path
 from typing import Any, Callable, Iterator, Literal, Optional
 
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
+from . import pdf
 from .judge import load_judge
 from .ledger import Ledger
 from .pipeline import Pipeline
@@ -215,12 +217,19 @@ def _notice_id(db: Ledger, a: Act) -> str:
     return a.opp_id
 
 
+INBOX_LIMIT = 30
+
+
+def _add_notice(db: Ledger, p: Pipeline, title: str, text: str, source: str) -> None:
+    if db.one("SELECT COUNT(*) AS n FROM events WHERE origin='inbox'")["n"] >= INBOX_LIMIT:
+        raise ValueError(f"체험판에서는 공고를 {INBOX_LIMIT}건까지 넣을 수 있습니다")
+    p.add_to_inbox(NoticePayload(title=title, raw_text=text, source=source))
+
+
 def _inbox(db: Ledger, p: Pipeline, a: Act) -> None:
     if not (a.title or "").strip() or not (a.text or "").strip():
         raise ValueError("공고 제목과 원문을 모두 입력해 주세요")
-    if db.one("SELECT COUNT(*) AS n FROM events WHERE origin='inbox'")["n"] >= 30:
-        raise ValueError("체험판에서는 공고를 30건까지 붙여 넣을 수 있습니다")
-    p.add_to_inbox(NoticePayload(title=a.title.strip(), raw_text=a.text, source="수신함"))
+    _add_notice(db, p, a.title.strip(), a.text, "수신함")
 
 
 def _profile(p: Pipeline, a: Act) -> None:
@@ -283,14 +292,23 @@ def _act(db: Ledger, a: Act) -> dict:
         "inbox": lambda: _inbox(db, p, a),
         "profile": lambda: _profile(p, a),
     }
-    last = db.one("SELECT COALESCE(MAX(judgment_id), 0) AS n FROM judgments")["n"] if a.action != "reset" else 0
+    if a.action == "reset":
+        try:
+            run["reset"]()
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        return {"judged": [], "state": state(db)}
+    return _changes(db, run[a.action])
+
+
+def _changes(db: Ledger, do: Callable[[], Any]) -> dict:
+    """do 를 실행하고, 새 화면 값과 이번에 판단이 달라진 공고를 함께 돌려준다."""
+    last = db.one("SELECT COALESCE(MAX(judgment_id), 0) AS n FROM judgments")["n"]
     before = {j["opp_id"]: j["decision"] for j in db.current_judgments()}
     try:
-        run[a.action]()
+        do()
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
-    if a.action == "reset":
-        return {"judged": [], "state": state(db)}
     judged = db.all("SELECT * FROM judgments WHERE judgment_id>? ORDER BY judgment_id", last)
     return {
         # 이번 행동으로 새로 내린 판단. before 가 None 이면 처음 보는 공고다
@@ -307,6 +325,30 @@ def _act(db: Ledger, a: Act) -> dict:
         ],
         "state": state(db),
     }
+
+
+@app.post("/api/pdf")
+async def upload_pdf(request: Request, response: Response) -> dict:
+    """PDF 공고 한 건을 받는다. 글을 꺼내 붙여 넣은 공고와 똑같이 판단한다. 본문은 파일 그대로(application/pdf)."""
+    size = request.headers.get("content-length", "")
+    if size.isdigit() and int(size) > pdf.MAX_BYTES:
+        raise HTTPException(413, "PDF는 10MB까지 올릴 수 있습니다")
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > pdf.MAX_BYTES:
+            raise HTTPException(413, "PDF는 10MB까지 올릴 수 있습니다")
+    return await run_in_threadpool(_add_pdf, request, response, bytes(data))
+
+
+def _add_pdf(request: Request, response: Response, data: bytes) -> dict:
+    try:
+        text = pdf.pdf_text(data)  # 장부를 잡기 전에 읽는다. 큰 파일을 읽는 동안 같은 사람의 다른 버튼이 막히지 않게
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    with session(request, response) as db:
+        p = Replayer(db, judge).pipeline
+        return _changes(db, lambda: _add_notice(db, p, pdf.title_of(text), text, "PDF 파일"))
 
 
 @app.get("/healthz")

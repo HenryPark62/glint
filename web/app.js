@@ -77,14 +77,20 @@ function outcome(j) {
 // --- 서버와 주고받기 ----------------------------------------------------------------
 
 async function request(path, body) {
-  const r = await fetch(path, body && { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  // PDF 파일은 JSON 으로 감싸지 않고 그대로 보낸다
+  const file = body instanceof Blob;
+  const r = await fetch(path, body && {
+    method: "POST",
+    headers: { "content-type": file ? "application/pdf" : "application/json" },
+    body: file ? body : JSON.stringify(body),
+  });
   const data = await r.json().catch(() => ({}));
   if (r.ok) return data;
   throw new Error(typeof data.detail === "string" ? data.detail : "입력한 내용을 다시 확인해 주세요.");
 }
 
 /** 버튼 하나를 처리한다. done 은 결과를 사용자에게 알릴 문장이거나, 그 문장을 만드는 함수다. */
-async function act(body, done) {
+async function act(body, done, path = "/api/act") {
   if (busy) return null;
   busy = true;
   document.body.classList.add("busy");
@@ -92,7 +98,7 @@ async function act(body, done) {
   const reading = el("li", { class: "reading" }, el("p", {}, "공고를 읽고 있습니다"));
   const slow = setTimeout(() => { $("feed").append(reading); reading.scrollIntoView({ block: "nearest" }); }, 400);
   try {
-    const out = await request("/api/act", body);
+    const out = await request(path, body);
     S = out.state;
     fresh = new Set(out.judged.map((j) => j.opp_id));
     render();
@@ -195,9 +201,14 @@ function renderWall() {
     el("div", { class: "row" }, gone.map((c) => button(plainTitle(c.title), () => detail(c)))))] : []));
   wall.querySelector(".on")?.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
 
-  $("summary").textContent = !arrived ? "이번 주에 온 공고가 아직 없습니다"
-    : open.length ? `이번 주에 ${arrived}건이 왔고, 확인할 공고는 ${open.length}건입니다`
-    : `이번 주에 온 ${arrived}건은 모두 조용히 넘겼습니다`;
+  // 이번 주 요약: 온 공고 수와, 공고가 왔을 때 Agent 가 내린 판단별 건수
+  const count = { NOTIFY: 0, HOLD: 0, SILENT: 0, FAILED: 0 };
+  for (const w of S.week) count[w.decision || "FAILED"] += 1;
+  $("summary").replaceChildren(...(!arrived ? ["이번 주에 온 공고가 아직 없습니다"] : [
+    el("span", {}, `이번 주에 온 공고 ${arrived}건`),
+    el("span", { class: "counts" }, Object.keys(count).filter((k) => k !== "FAILED" || count[k])
+      .map((k) => el("span", { class: `tag ${kind(k)}` }, `${DECISION[k]} ${count[k]}건`))),
+  ]));
 }
 
 function renderShelf() {
@@ -421,6 +432,33 @@ $("composer").onsubmit = async (e) => {
   const title = text.split("\n", 1)[0].trim().slice(0, 200);
   if (await act({ action: "inbox", title, text }, ({ judged }) => outcome(judged.at(-1)))) $("paste").value = "";
 };
+
+const MAX_PDF = 10 * 1024 * 1024;
+
+/** PDF 공고 한 건을 올린다. 서버가 글을 꺼내 붙여 넣은 공고와 똑같이 판단한다. */
+function sendPdf(file) {
+  if (!S || !file) return;
+  if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") return say("PDF 파일만 올릴 수 있습니다.", true);
+  if (file.size > MAX_PDF) return say("PDF는 10MB까지 올릴 수 있습니다.", true);
+  act(file, ({ judged }) => outcome(judged.at(-1)), "/api/pdf");
+}
+
+$("open-pdf").onclick = () => $("pdf").click();
+$("pdf").onchange = () => { sendPdf($("pdf").files[0]); $("pdf").value = ""; };
+for (const name of ["dragenter", "dragover"]) {
+  $("composer").addEventListener(name, (e) => {
+    if (!e.dataTransfer?.types.includes("Files")) return;
+    e.preventDefault();
+    $("composer").classList.add("drop");
+  });
+}
+$("composer").addEventListener("dragleave", (e) => !$("composer").contains(e.relatedTarget) && $("composer").classList.remove("drop"));
+$("composer").addEventListener("drop", (e) => {
+  if (!e.dataTransfer?.files.length) return;
+  e.preventDefault();
+  $("composer").classList.remove("drop");
+  sendPdf(e.dataTransfer.files[0]);
+});
 
 // --- 프로필 -----------------------------------------------------------------------
 
