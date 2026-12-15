@@ -7,15 +7,13 @@
 
 <br>
 
+<a href="https://glint-8l41.onrender.com"><img src="docs/screenshot.png" width="880" alt="GLINT 첫 화면. 밝은 바탕 왼쪽에 확인할 공고 3건이 포스터 카드로 걸려 있고, 카드마다 알림 또는 보류 표시가 붙어 있다. 그 아래에 넘긴 공고 8건이 이유와 함께 놓여 있다. 오른쪽 Agent 칸에는 공고를 처리한 기록, 주최 측에 보낼 문의, 공고를 붙여 넣는 입력창이 있다."></a>
+
 ![Python 3.11](https://img.shields.io/badge/Python-3.11-0B7C78?style=flat-square&logo=python&logoColor=white) ![LangChain Deep Agents](https://img.shields.io/badge/LangChain-Deep_Agents-0B7C78?style=flat-square&logo=langchain&logoColor=white) ![FastAPI](https://img.shields.io/badge/FastAPI-0B7C78?style=flat-square&logo=fastapi&logoColor=white) ![SQLite](https://img.shields.io/badge/SQLite-0B7C78?style=flat-square&logo=sqlite&logoColor=white) ![Render](https://img.shields.io/badge/Render-0B7C78?style=flat-square&logo=render&logoColor=white)
 
 **https://glint-8l41.onrender.com**
 
 [Team](#team) &nbsp;·&nbsp; [화면](#화면) &nbsp;·&nbsp; [써 보기](#써-보기) &nbsp;·&nbsp; [작동 방식](#공고-하나가-처리되는-과정) &nbsp;·&nbsp; [서비스 파이프라인](#서비스-파이프라인) &nbsp;·&nbsp; [실행하기](#내-컴퓨터에서-실행하기)
-
-<br>
-
-<a href="https://glint-8l41.onrender.com"><img src="docs/screenshot.png" width="880" alt="GLINT 첫 화면. 밝은 바탕 왼쪽에 확인할 공고 3건이 포스터 카드로 걸려 있고, 카드마다 알림 또는 보류 표시가 붙어 있다. 그 아래에 넘긴 공고 8건이 이유와 함께 놓여 있다. 오른쪽 Agent 칸에는 공고를 처리한 기록, 주최 측에 보낼 문의, 공고를 붙여 넣는 입력창이 있다."></a>
 
 </div>
 
