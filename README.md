@@ -92,6 +92,8 @@ py -3.11 -m venv .venv
 .venv\Scripts\python -m glint check-data data\events.sample.jsonl   # 공고 데이터 형식 점검
 ```
 
+실제 모델(Gemini, Claude)로 판정기를 돌리는 방법은 [docs/판정기_실행_가이드.md](docs/판정기_실행_가이드.md)에, 화면 색과 로고 기준은 [docs/디자인_가이드.md](docs/디자인_가이드.md)에 있습니다.
+
 다른 공고로 돌려 보려면 환경 변수 `GLINT_EVENTS`와 `GLINT_PROFILE`에 파일 경로를 넣습니다. Render에 새로 올릴 때는 New, Blueprint에서 이 저장소를 고르면 `render.yaml` 설정대로 배포됩니다.
 
 ## 코드 구성
