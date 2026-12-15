@@ -7,7 +7,7 @@ from datetime import date
 from typing import Any, Optional
 
 from .dedup import activity_key, detect_changes, match_activity
-from .judge import Judge
+from .judge import Judge, JudgeRun
 from .ledger import Ledger, LedgerReader, now_real
 from .normalize import MAX_RAW_CHARS, clean_text, extract_deadline, extract_location, extract_period, make_spans
 from .schema import (
@@ -262,6 +262,7 @@ class Pipeline:
         for n in range(1, MAX_ATTEMPTS + 1):
             started = time.perf_counter()
             run, result = None, None
+            trace: dict = {}
             try:
                 run = self.judge.judge(ctx, self.reader, feedback)
                 result = run.result.model_copy(deep=True)
@@ -269,7 +270,11 @@ class Pipeline:
                 status = "unverified" if feedback else "ok"
             except Exception as e:  # 판정기는 외부 API 를 부른다. 실패도 기록하고 다음 공고로 넘어간다
                 feedback, status = [f"{type(e).__name__}: {e}"], "error"
-            trace = run.model_dump(exclude={"result"}) if run else {}
+                # 판정기가 실패하기 전까지의 추적 정보(run_id·모델·토큰·수행 단계)를 예외에 붙여 주면 함께 남긴다
+                partial = getattr(e, "judge_trace", None) or {}
+                trace = {k: partial[k] for k in JudgeRun.model_fields if k != "result" and k in partial}
+            if run:
+                trace = run.model_dump(exclude={"result"})
             with self.db.tx():
                 self.db.insert(
                     "attempts",

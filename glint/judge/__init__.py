@@ -24,6 +24,8 @@ class JudgeRun(BaseModel):
     model: Optional[str] = None
     input_tokens: Optional[int] = None
     output_tokens: Optional[int] = None
+    # 판정기가 수행한 단계(규칙 검사·모델 요청·도구 호출·최종 답)를 일어난 순서대로. 읽은 내용은 넣지 않는다
+    steps: Optional[list[dict]] = None
 
 
 class Judge(Protocol):

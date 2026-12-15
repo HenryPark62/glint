@@ -104,6 +104,7 @@ CREATE TABLE IF NOT EXISTS attempts (
   n INTEGER NOT NULL, judge TEXT NOT NULL,
   ok INTEGER NOT NULL, errors TEXT NOT NULL DEFAULT '[]', result TEXT,
   run_id TEXT, model TEXT, input_tokens INTEGER, output_tokens INTEGER, elapsed_ms INTEGER,
+  steps TEXT,                        -- 판정기가 수행한 단계(규칙·모델 요청·도구 호출·답). 판정기가 주지 않으면 NULL
   recorded_at TEXT NOT NULL
 );
 
@@ -129,7 +130,7 @@ CREATE TABLE IF NOT EXISTS reminders (
 );
 """
 
-_JSON_COLUMNS = {"payload", "changes", "candidates", "evidence", "next_action", "errors", "detail"}
+_JSON_COLUMNS = {"payload", "changes", "candidates", "evidence", "next_action", "errors", "detail", "steps"}
 
 
 def dumps(value: Any) -> str:
@@ -156,7 +157,14 @@ class Ledger:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.conn = sqlite3.connect(self.path)
             self.conn.executescript(SCHEMA)
+            self._add_missing_columns()
         self.conn.row_factory = sqlite3.Row
+
+    def _add_missing_columns(self) -> None:
+        """예전 형식으로 만든 장부 파일에 나중에 생긴 열을 더한다."""
+        have = {r[1] for r in self.conn.execute("PRAGMA table_info(attempts)")}
+        if "steps" not in have:
+            self.conn.execute("ALTER TABLE attempts ADD COLUMN steps TEXT")
 
     def __enter__(self) -> "Ledger":
         return self

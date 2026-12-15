@@ -25,6 +25,8 @@ Claude 는 최신 모델이 도구 호출 강제를 400 으로 거절하므로 C
   GOOGLE_API_KEY     Gemini 를 고를 때의 인증
   ANTHROPIC_API_KEY  Claude 를 고를 때의 인증 (Claude Console 에서 발급)
   GLINT_MAX_CALLS   판정 1회(시도 1회)의 모델 요청 상한. 도구 결과 뒤의 요청도 센다. 기본 8
+  GLINT_MAX_INPUT_CHARS  판정 1회에서 읽기 도구가 모델에 돌려줄 수 있는 글자 수 상한. 기본 80000.
+                     서버는 공고 원문만 2만 자로 막으므로 FAQ·회신까지 합친 입력은 여기서 막는다
   GLINT_TIMEOUT     모델 요청 1회의 제한 시간(초). 기본 60
   GLINT_LOG         실행 기록 파일. 기본 var/judge.log, "off" 면 남기지 않는다
 
@@ -32,9 +34,14 @@ Claude 는 최신 모델이 도구 호출 강제를 400 으로 거절하므로 C
   judge() 를 한 번 부를 때마다 GLINT_LOG 파일에 JSON 한 줄을 남긴다. 성공과 실패를 모두 적는다.
   어느 공고를 어떤 모델로 판정했는지, 모델을 몇 번 불렀는지, 어떤 자료를 읽었고 어떤 호출이 거절됐는지,
   토큰과 걸린 시간, 결과(판단·사유 코드) 또는 오류와 오류 위치(traceback)가 들어간다.
-  실패한 시도는 장부(attempts)에 run_id·모델·토큰이 남지 않으므로 이 파일에서 찾는다.
+  오류 위치는 장부에 남지 않으므로 이 파일에서 찾는다.
   공고 원문, 프로필, 결과의 인용문과 판단 문장은 적지 않고 API 키는 가린다. 다만 오류 문장에는 모델이 낸 답의
   일부가 들어갈 수 있다. 파일은 5MB 마다 넘기고 3개까지 둔다.
+
+수행 단계(steps)
+  규칙 검사, 모델 요청, 도구 호출(거절 포함), 최종 답을 일어난 순서대로 JudgeRun.steps 에 담아 돌려준다.
+  서버가 장부의 attempts.steps 에 저장한다. 도구 호출은 이름과 공고 ID·버전만 적고 읽은 내용은 적지 않는다.
+  실패한 시도는 예외에 judge_trace(run_id·모델·토큰·steps)를 붙여, 서버가 그때까지의 값을 장부에 남기게 한다.
 """
 
 from __future__ import annotations
@@ -193,6 +200,27 @@ def write_log(note: dict, started: float, run: Optional[JudgeRun] = None, error:
     log.log(logging.INFO if error is None else logging.WARNING, line)
 
 
+TRACE_KEYS = ("run_id", "model", "input_tokens", "output_tokens", "steps")
+
+
+def attach_trace(error: BaseException, note: dict) -> None:
+    """실패한 시도에서도 서버가 장부에 남길 수 있게, 그때까지의 추적 정보를 예외에 붙인다."""
+    trace = {k: note[k] for k in TRACE_KEYS if note.get(k) is not None}
+    try:
+        error.judge_trace = trace  # type: ignore[attr-defined]
+    except AttributeError:
+        pass  # 속성을 붙일 수 없는 예외라면 실행 기록 파일에만 남는다
+
+
+def step_args(args: dict) -> dict:
+    """도구 호출 인자 중 장부에 남길 값. 모델이 넣은 다른 글은 적지 않는다."""
+    return {k: str(args[k])[:40] for k in ("opp_id", "version") if k in args}
+
+
+def size_of(content: Any) -> int:
+    return len(content) if isinstance(content, str) else len(json.dumps(content, ensure_ascii=False, default=str))
+
+
 def task_message(ctx: JudgeContext, feedback: list[str]) -> str:
     text = (
         f"공고 {ctx.opp_id} 버전 {ctx.version} 을 판단하라. 다섯 읽기 도구로 자료를 확인한 뒤 답한다.\n"
@@ -222,9 +250,10 @@ def scope_problem(ctx: JudgeContext, name: str, args: dict) -> Optional[str]:
 class DeepAgentJudge:
     name = "deep_agent"
 
-    def __init__(self, model: Any = None, max_calls: Optional[int] = None):
+    def __init__(self, model: Any = None, max_calls: Optional[int] = None, max_input_chars: Optional[int] = None):
         self._model = model
         self.max_calls = max_calls or int(os.environ.get("GLINT_MAX_CALLS", "8"))
+        self.max_input_chars = max_input_chars or int(os.environ.get("GLINT_MAX_INPUT_CHARS", "80000"))
         setup_log()
 
     def judge(self, ctx: JudgeContext, reader: LedgerReader, feedback: list[str]) -> JudgeRun:
@@ -233,11 +262,13 @@ class DeepAgentJudge:
         note: dict[str, Any] = {
             "opp_id": ctx.opp_id, "version": ctx.version, "profile_version": ctx.profile_version,
             "trigger": str(getattr(ctx.trigger, "value", ctx.trigger)), "retry": bool(feedback), "feedback": [scrub(f) for f in feedback],
+            "steps": [],
         }
         try:
             run = self._judge(ctx, reader, feedback, note)
         except Exception as e:
             write_log(note, started, error=e)
+            attach_trace(e, note)
             raise
         write_log(note, started, run=run)
         return run
@@ -245,11 +276,16 @@ class DeepAgentJudge:
     def _judge(self, ctx: JudgeContext, reader: LedgerReader, feedback: list[str], note: dict) -> JudgeRun:
         # 재시도(feedback 있음)에서는 규칙을 건너뛴다. 규칙 결과가 근거 검증에서 떨어졌다면 같은 결과를
         # 다시 내도 떨어지므로 에이전트가 근거 문장을 직접 찾게 한다.
+        steps: list[dict] = note["steps"]
         if not feedback:
             ruled = RuleStubJudge().judge(ctx, reader, feedback).result
             if ruled.reason_code in RULE_CODES:
                 note["path"] = "rules"
-                return JudgeRun(result=ruled, model="rules")
+                steps.append({"type": "rules", "result": ruled.reason_code})
+                return JudgeRun(result=ruled, model="rules", steps=steps)
+            steps.append({"type": "rules", "result": "pass"})
+        else:
+            steps.append({"type": "rules", "result": "skipped_on_retry"})
         note["path"] = "agent"
         return self._ask_agent(ctx, reader, feedback, note)
 
@@ -262,36 +298,51 @@ class DeepAgentJudge:
         calls = 0
         read: set[str] = set()  # 범위 안에서 끝까지 실행된 읽기 도구
         read_before_answer: set[str] = set()  # 마지막 모델 요청을 보낼 때까지 끝난 읽기
-        note.update(model_requests=0, read=[], refused=[], input_tokens=0, output_tokens=0)
+        steps: list[dict] = note["steps"]
+        note.update(model_requests=0, read=[], refused=[], input_tokens=0, output_tokens=0, input_chars=0)
 
         @wrap_model_call
         def only_read_tools(request, handler):
             nonlocal calls, read_before_answer
             if calls >= self.max_calls:
                 raise RuntimeError(f"모델 요청 상한({self.max_calls}회)에 도달했습니다")
+            if note["input_chars"] > self.max_input_chars:  # 읽은 자료를 모델에 보내기 직전에 막는다
+                raise RuntimeError(f"읽은 자료가 입력 상한({self.max_input_chars}자)을 넘었습니다: {note['input_chars']}자")
             calls += 1
             note["model_requests"] = calls
             read_before_answer = set(read)
+            step = {"type": "model_request", "n": calls}
+            steps.append(step)
             tools = [t for t in request.tools if getattr(t, "name", None) in READ_TOOLS]
             response = handler(request.override(tools=tools))
             for message in getattr(response, "result", None) or []:  # 실패한 시도의 토큰도 기록에 남긴다
                 usage = getattr(message, "usage_metadata", None) or {}
                 note["input_tokens"] += usage.get("input_tokens", 0)
                 note["output_tokens"] += usage.get("output_tokens", 0)
+                step["input_tokens"] = step.get("input_tokens", 0) + usage.get("input_tokens", 0)
+                step["output_tokens"] = step.get("output_tokens", 0) + usage.get("output_tokens", 0)
             return response
 
         @wrap_tool_call
         def only_this_notice(request, handler):
             call = request.tool_call
-            problem = scope_problem(ctx, call["name"], call.get("args") or {})
+            args = call.get("args") or {}
+            step = {"type": "tool", "name": call["name"], "args": step_args(args)}
+            steps.append(step)
+            problem = scope_problem(ctx, call["name"], args)
             if problem:
+                step.update(ok=False, refused=problem)
                 note["refused"].append({"tool": call["name"], "why": problem})
                 return ToolMessage(content=problem, name=call["name"], tool_call_id=call["id"], status="error")
             result = handler(request)
             if getattr(result, "status", None) != "error":
                 read.add(call["name"])
                 note["read"] = [t for t in READ_TOOLS if t in read]
+                chars = size_of(getattr(result, "content", ""))
+                note["input_chars"] += chars
+                step.update(ok=True, chars=chars)
             else:
+                step.update(ok=False, refused="도구 실행 오류")
                 note["refused"].append({"tool": call["name"], "why": "도구 실행 오류"})
             return result
 
@@ -332,6 +383,7 @@ class DeepAgentJudge:
         if unquoted:
             raise ValueError("인용문(quote)이 없는 근거가 있습니다: " + ", ".join(unquoted))
 
+        steps.append({"type": "answer", "by": note["answer_by"], "decision": result.decision.value, "reason_code": result.reason_code})
         usage = [m.usage_metadata for m in out.get("messages", []) if isinstance(m, AIMessage) and m.usage_metadata]
         return JudgeRun(
             result=result,
@@ -339,6 +391,7 @@ class DeepAgentJudge:
             model=model_name,
             input_tokens=sum(u.get("input_tokens", 0) for u in usage) if usage else None,
             output_tokens=sum(u.get("output_tokens", 0) for u in usage) if usage else None,
+            steps=steps,
         )
 
 

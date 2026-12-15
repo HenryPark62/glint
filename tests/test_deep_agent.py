@@ -353,7 +353,7 @@ def test_log_keeps_failed_attempts_with_the_cause(make, judge_log):
     first, second = lines
     assert first["ok"] is False and "상한(3회)" in first["error"] and "RuntimeError" in first["traceback"]
     assert first["model_requests"] == 3 and first["run_id"] and "decision" not in first
-    assert attempts[0]["run_id"] is None  # 장부에는 실패한 시도의 run_id 가 없다. 기록 파일에만 있다
+    assert attempts[0]["run_id"] == first["run_id"]  # 실패한 시도도 장부와 기록 파일이 같은 run_id 로 이어진다
     assert (second["retry"], second["feedback"]) == (True, [first["error"]])
 
 
@@ -389,3 +389,53 @@ def test_log_can_be_turned_off(make, judge_log, monkeypatch):
     monkeypatch.setenv("GLINT_LOG", "off")
     run_one(make, "ok")
     assert judge_log() == []
+
+
+# --- 수행 단계와 입력 상한 ------------------------------------------------------------
+
+
+def test_steps_taken_are_kept_in_the_ledger(make):
+    r, model, j, attempts = run_one(make, "ok")
+    steps = attempts[0]["steps"]
+    assert [s["type"] for s in steps] == ["rules", "model_request", *["tool"] * 5, "model_request", "answer"]
+    assert steps[0]["result"] == "pass"
+    tools = [s for s in steps if s["type"] == "tool"]
+    assert sorted(s["name"] for s in tools) == sorted(READ_TOOLS) and all(s["ok"] and s["chars"] > 0 for s in tools)
+    assert next(s for s in tools if s["name"] == "read_notice")["args"] == {"opp_id": "OPP-001", "version": "1"}
+    assert steps[-1] == {"type": "answer", "by": "result_tool", "decision": "NOTIFY", "reason_code": "all_match"}
+    assert steps[-2]["input_tokens"] == 100
+    # 읽은 내용은 단계에 넣지 않는다
+    assert "졸업 예정자 포함" not in json.dumps(steps, ensure_ascii=False)
+
+
+def test_steps_show_a_rule_decision_and_a_refused_call(make):
+    r = make([notice_event("A", deadline="2026년 12월 1일")], judge=DeepAgentJudge(model=Scripted()))
+    play_all(r)
+    assert r.db.one("SELECT steps FROM attempts WHERE event_id='A'")["steps"] == [{"type": "rules", "result": "closed"}]
+
+    r, model, j, attempts = run_one(make, "hidden_tool")
+    refused = [s for s in attempts[0]["steps"] if s["type"] == "tool" and not s["ok"]]
+    assert [s["name"] for s in refused] == ["write_file"] and "쓸 수 없습니다" in refused[0]["refused"]
+    assert refused[0]["args"] == {}  # 모델이 넣은 파일 경로와 내용은 남기지 않는다
+
+
+def test_failed_attempt_keeps_its_trace_in_the_ledger(make):
+    r, model, j, attempts = run_one(make, "no_reads")
+    assert j["status"] == "error" and len(attempts) == 2
+    for a in attempts:
+        assert a["ok"] == 0 and a["run_id"] and a["model"] == "Scripted"
+        assert [s["type"] for s in a["steps"]] == ["rules", "model_request"] or a["steps"][0]["result"] == "skipped_on_retry"
+    assert attempts[1]["steps"][0] == {"type": "rules", "result": "skipped_on_retry"}
+
+
+def test_reading_more_than_the_input_limit_stops_before_the_next_model_request(make):
+    r, model, j, attempts = run_one(make, "ok", max_input_chars=300)
+    assert (j["status"], j["decision"]) == ("error", None)
+    assert all("입력 상한(300자)" in a["errors"][0] for a in attempts)
+    assert model.requests == len(attempts)  # 읽은 자료를 모델에 다시 보내지 않았다
+
+
+def test_stub_judge_leaves_steps_empty(make):
+    r = make([notice_event("A")])
+    play_all(r)
+    assert r.db.one("SELECT steps, run_id FROM attempts WHERE event_id='A'") == {"steps": None, "run_id": None}

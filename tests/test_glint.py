@@ -354,6 +354,18 @@ def test_eligibility_cases_from_the_plan(make, elig, degree, status, expected):
     assert judgment(r, "A")["decision"] == expected
 
 
+def test_ledger_file_made_before_the_steps_column_still_opens(tmp_path):
+    path = tmp_path / "old.db"
+    with Ledger(path) as db:
+        db.conn.execute("ALTER TABLE attempts DROP COLUMN steps")
+        db.conn.commit()
+    with Ledger(path) as db:
+        db.insert("attempts", event_id="E", opp_id="OPP-001", version=1, profile_version=1, n=1, judge="x", ok=1,
+                  steps=[{"type": "rules", "result": "pass"}], recorded_at="2026-12-15T00:00:00")
+        db.conn.commit()
+        assert db.one("SELECT steps FROM attempts")["steps"] == [{"type": "rules", "result": "pass"}]
+
+
 def test_reset_gives_identical_results(make):
     r = make()
     sql = "SELECT opp_id, version, event_id, decision, reason, alert, at FROM judgments ORDER BY judgment_id"
