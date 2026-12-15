@@ -67,12 +67,12 @@ code { display: block; margin: 2px 0 8px; font: 600 12.5px/1.3 Consolas, "Cascad
   <path d="M483 790v30M831 790v30"/>
 </svg>
 
-<div class="legend" style="left: 56px"><span class="l1">정해진 규칙 (Python)</span><span class="l2">Glimy (Deep Agents)</span><span class="l3">아직 없음</span></div>
+<div class="legend" style="left: 56px"><span class="l1">정해진 규칙 (Python)</span><span class="l2">Agent (Deep Agents)</span><span class="l3">아직 없음</span></div>
 
 <!-- 입력 -->
 <div class="box in" style="left: 56px"><b>화면에서 한 행동</b><code>web.py</code>승인, 거절, 제외, 유형 끄기, 프로필 수정, 회신 받기</div>
 <div class="box in" style="left: 317px"><b>예제 이벤트 재생</b><code>replay.py · data/*.jsonl</code>PDF, 사진, 메일로 만든 예제 공고를 JSON으로 적어 시간 순서대로 넣습니다.</div>
-<div class="box in" style="left: 578px"><b>수신함에 붙여 넣기</b><code>web.py</code>Glimy 칸에 붙여 넣은 글도 예제와 같은 흐름을 탑니다.</div>
+<div class="box in" style="left: 578px"><b>수신함에 붙여 넣기</b><code>web.py</code>Agent 칸에 붙여 넣은 글도 예제와 같은 흐름을 탑니다.</div>
 <div class="box in todo" style="left: 839px"><b>PDF·포스터 읽기</b><code>P1 텍스트층 · P2 OCR</code>지금은 예제 JSON이 대신합니다.</div>
 
 <div class="say" style="left: 252px; top: 246px">회신, 프로필 변경, 재시도는 바로 다시 판단</div>
@@ -104,13 +104,13 @@ code { display: block; margin: 2px 0 8px; font: 600 12.5px/1.3 Consolas, "Cascad
 <div class="box" style="left: 404px; top: 850px; width: 680px; height: 142px"><b>화면</b><code>web/ · web.py (FastAPI)</code>
   <div class="zone" style="left: 14px; width: 200px"><strong>포스터</strong>알림, 보류 공고</div>
   <div class="zone" style="left: 224px; width: 210px"><strong>불을 켜지 않은 공고</strong>침묵한 공고와 그 이유</div>
-  <div class="zone" style="left: 444px; width: 222px"><strong>Glimy 칸</strong>처리 기록, 정할 일, 붙여 넣기</div>
+  <div class="zone" style="left: 444px; width: 222px"><strong>Agent 칸</strong>처리 기록, 정할 일, 붙여 넣기</div>
 </div>
 <div class="say" style="left: 56px; top: 1028px">화면에서 누른 것은 다시 이벤트로 들어갑니다. 메일은 승인해야 나가며, 지금은 발송을 흉내만 냅니다.</div>
 
 <!-- 장부 -->
 <div class="box" style="left: 56px; top: 1062px; width: 1028px; height: 108px; border: 2px solid #3C5A60"><b>장부</b><code>ledger.db (SQLite) · ledger.py</code>
-  <div class="say small" style="left: 260px; top: 18px">모든 단계가 여기에 씁니다. Glimy는 읽기 도구로만 보고, 접속한 사람마다 장부를 따로 둡니다.</div>
+  <div class="say small" style="left: 260px; top: 18px">모든 단계가 여기에 씁니다. Agent는 읽기 도구로만 보고, 접속한 사람마다 장부를 따로 둡니다.</div>
   <div class="chips"><div class="chip">이벤트</div><div class="chip">공고 버전과 문장</div><div class="chip">FAQ·회신 원문</div><div class="chip">프로필 버전</div><div class="chip">판정</div><div class="chip">판정 시도와 수행 단계</div><div class="chip">문의 초안</div><div class="chip">사용자 행동</div>
   <div class="chip">LangSmith 추적 (run_id)</div></div>
 </div>

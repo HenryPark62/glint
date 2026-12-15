@@ -132,9 +132,7 @@ summary { padding: 10px 0; color: var(--ink-2); font-weight: 600; cursor: pointe
 
 /* Agent 칸 */
 .agent { display: flex; flex-direction: column; border-top: 1px solid var(--line); background: var(--card); }
-.agent h2 { display: flex; align-items: center; gap: 10px; padding: 22px 24px 12px; font-size: 18px; font-weight: 800; letter-spacing: -0.01em; }
-.agent h2 img { width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
-.tag.role { background: var(--bg); color: var(--primary-hover); box-shadow: inset 0 0 0 1px var(--line); }
+.agent h2 { padding: 24px 24px 12px; font-size: 17px; font-weight: 700; }
 .feed { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 18px; padding: 4px 24px 20px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 .feed li { display: grid; gap: 3px; justify-items: start; font-size: 15px; line-height: 1.45; }
 .feed li:first-child { margin-top: auto; }
