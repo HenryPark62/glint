@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from glint import web
+from glint.ledger import Ledger
 
 
 @pytest.fixture
@@ -99,6 +100,27 @@ def test_switch_to_real_notices_and_back(visitor):
     s = act(c, "dataset", dataset="sample")["state"]
     assert s["dataset"] == "sample" and len(s["week"]) == 12
     assert "없는 공고 묶음" in act(c, "dataset", 400, dataset="nope")["detail"]
+
+
+def test_server_copies_a_prebuilt_ledger_instead_of_judging(visitor, tmp_path, monkeypatch):
+    ready = tmp_path / "prebuilt"
+    from glint.replay import build_seed
+
+    for key, (_, events, profile) in web.DATASETS.items():
+        build_seed(ready / f"{key}.db", events, profile, web.judge, key)
+        with Ledger(ready / f"{key}.db") as db, db.tx():
+            db.set_meta("marker", key)  # 복사했는지 알아보는 표시
+    monkeypatch.setattr(web, "PREBUILT", ready)
+    calls = []
+    monkeypatch.setattr(web.judge, "judge", lambda *a: calls.append(a))  # 판정기를 부르면 실패한다
+    c = visitor(empty=False)
+    s = c.get("/api/state").json()
+    assert s["dataset"] == "sample" and len(s["week"]) == 12
+    s = act(c, "dataset", dataset="field")["state"]
+    assert s["dataset"] == "field" and len(s["week"]) == 30 and calls == []
+    for db_path in ledgers(tmp_path):
+        with Ledger(db_path, readonly=True) as db:
+            assert db.get_meta("marker") == "field"
 
 
 def test_visitors_do_not_share_a_ledger(visitor):

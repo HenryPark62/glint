@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +19,10 @@ SAMPLE_PROFILE = ROOT / "data" / "profile.sample.json"
 # 권인석 님이 모은 실제 공고 30건. 원문 전체가 아니라 제목, 기관, 자격 문구, 마감·일정·장소를 옮긴 것이다 (data/field/README.md)
 FIELD_EVENTS = ROOT / "data" / "field" / "events.jsonl"
 FIELD_PROFILE = ROOT / "data" / "field" / "profile.json"
+# 화면에서 바꿔 볼 수 있는 공고 묶음: 이름, 이벤트, 프로필
+DATASETS = {"sample": ("시연 예제", SAMPLE_EVENTS, SAMPLE_PROFILE), "field": ("실제 공고", FIELD_EVENTS, FIELD_PROFILE)}
+# 공고 묶음을 미리 끝까지 판정해 둔 장부. python -m glint seed 로 만든다
+PREBUILT = ROOT / "data" / "seed"
 DEFAULT_DB = ROOT / "var" / "ledger.db"
 
 
@@ -86,6 +91,38 @@ class Replayer:
     def waiting_replies(self) -> list[Event]:
         """사용자가 문의를 보내지 않아 아직 오지 않은 회신."""
         return [e for e in self.pending() if e.type is EventType.ORGANIZER_REPLY]
+
+
+def fingerprint(events: str | Path, profile: str | Path) -> str:
+    """공고 묶음의 내용 확인값. 데이터 파일이 한 글자라도 바뀌면 달라진다. 줄바꿈 방식(CRLF·LF) 차이는 무시한다."""
+    h = hashlib.sha256()
+    for path in (events, profile):
+        h.update(Path(path).read_bytes().removeprefix(b"\xef\xbb\xbf").replace(b"\r\n", b"\n"))
+    return h.hexdigest()[:16]
+
+
+def build_seed(path: str | Path, events: str | Path, profile: str | Path, judge: Judge, dataset: str = "") -> list[Step]:
+    """공고 묶음을 끝까지 판정한 장부를 만든다. 어떤 묶음을 어떤 판정기로 판정했는지 meta 에 적는다."""
+    with Ledger(path) as db:
+        r = Replayer(db, judge)
+        r.reset(events, profile)
+        steps = list(r.play())
+        with db.tx():
+            db.set_meta("dataset", dataset)
+            db.set_meta("fingerprint", fingerprint(events, profile))
+            db.set_meta("judge", judge.name)
+    return steps
+
+
+def seed_matches(path: str | Path, events: str | Path, profile: str | Path, judge_name: str) -> bool:
+    """미리 판정해 둔 장부를 그대로 써도 되는지: 같은 데이터를 같은 판정기로 판정했을 때만."""
+    if not Path(path).exists():
+        return False
+    try:
+        with Ledger(path, readonly=True) as db:
+            return db.get_meta("fingerprint") == fingerprint(events, profile) and db.get_meta("judge") == judge_name
+    except Exception:  # 깨진 파일이면 새로 판정한다
+        return False
 
 
 def dump_json(value: object) -> str:

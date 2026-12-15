@@ -159,6 +159,21 @@ py -3.11 -m venv .venv
 
 다른 공고로 돌려 보려면 환경 변수 `GLINT_EVENTS`와 `GLINT_PROFILE`에 파일 경로를 넣습니다. Render에 새로 올릴 때는 New, Blueprint에서 이 저장소를 고르면 `render.yaml` 설정대로 배포됩니다.
 
+### 배포 주소에서 실제 모델 켜기
+
+지금 배포 주소는 키 없이 키워드 규칙으로 돕니다. 실제 모델을 켜려면 아래 순서로 합니다. 누구의 키를 쓸지는 [#6](https://github.com/HenryPark62/glint/issues/6)에서 정합니다.
+
+1. **키는 Render에 넣습니다.** Render 대시보드에서 서비스, Environment로 가서 아래 값을 넣습니다. GitHub 저장소의 Secrets는 GitHub Actions 안에서만 읽혀서, Render에서 도는 서버에는 전달되지 않습니다. 키를 `render.yaml`이나 다른 파일에 적지 않습니다.
+   - `GLINT_JUDGE=glint.judge.deep_agent:build`, `GLINT_MODEL=gemini:<모델 ID>`, `GOOGLE_API_KEY`
+   - `GLINT_DAILY_REQUESTS`: 서버 전체의 하루 모델 요청 한도. 기본 200회이고, 다 쓰면 그날은 키워드 규칙이 대신 판단하며 화면 아래쪽에 그렇게 알립니다.
+   - LangSmith를 쓰면 `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT=glint`
+2. **판정기 패키지를 설치하게 합니다.** `render.yaml`의 `buildCommand`를 `pip install -r requirements-agent.txt`로 바꿔 올립니다.
+3. **화면 첫 장부를 미리 판정해 둡니다.** 무료 서버는 잠들었다 깰 때마다 시연 예제와 실제 공고를 처음부터 다시 판정합니다. 키가 있는 컴퓨터에서 아래 명령을 돌려 나온 `data/seed/sample.db`, `data/seed/field.db`를 올리면, 서버는 판정하지 않고 복사만 합니다. 같은 데이터를 같은 판정기로 판정한 장부만 쓰므로, 데이터 파일을 바꾸면 다시 만들어 올립니다.
+   ```powershell
+   .venv\Scripts\python -m glint --judge glint.judge.deep_agent:build seed
+   ```
+4. **배포 전용 키를 따로 발급하고**, 제공사 콘솔에서 사용 한도나 예산 알림을 걸어 둡니다. 하루 한도는 서버 디스크에 적어 세는데, 무료 서버는 깰 때 디스크가 비어 0부터 다시 셉니다.
+
 ## 코드 구성
 
 | 위치 | 하는 일 |
@@ -168,7 +183,7 @@ py -3.11 -m venv .venv
 | `glint/pipeline.py` | 위 그림의 전체 흐름 |
 | `glint/ledger.py` | 공고 원문, 판단, 사용자 행동을 쌓는 SQLite 기록 |
 | `glint/dedup.py`, `normalize.py` | 중복 확인, 원문에서 날짜와 자격 문장 찾기 |
-| `glint/judge/` | Agent를 끼우는 자리. 환경 변수 `GLINT_JUDGE`로 고릅니다. `stub.py`는 키워드 규칙, `deep_agent.py`는 Deep Agents 판정기 |
+| `glint/judge/` | Agent를 끼우는 자리. 환경 변수 `GLINT_JUDGE`로 고릅니다. `stub.py`는 키워드 규칙, `deep_agent.py`는 Deep Agents 판정기, `limit.py`는 하루 모델 요청 한도 |
 | `glint/verify.py` | 근거 확인 |
 | `glint/pdf.py` | PDF 공고에서 글 꺼내기 |
 | `glint/replay.py` | 예제 공고를 시간 순서대로 흘려보내기 |
@@ -183,7 +198,7 @@ py -3.11 -m venv .venv
 - 키워드 규칙이 판단하는 동안은 예제와 비슷한 문장만 알아봅니다. 이 상태의 일치 건수를 성능으로 볼 수는 없습니다.
 - 같은 활동이라도 한글 이름과 영어 이름으로 따로 올라오면 다른 공고로 봅니다.
 - 그림으로 된 포스터와 스캔한 PDF는 읽지 못합니다. PDF는 글자가 들어 있는 파일만, 앞 20쪽까지 읽습니다.
-- Deep Agents 판정기에는 판정 한 건마다 모델 요청 횟수와 읽는 글자 수 상한만 있고, 하루 전체 비용 상한은 아직 없습니다. 배포 주소는 키워드 규칙으로 돕니다.
+- 하루 모델 요청 한도는 서버 디스크에 적어 세므로, Render 무료 서버가 잠들었다 깨면 0부터 다시 셉니다. 제공사 콘솔의 사용 한도를 함께 걸어야 합니다. 배포 주소는 지금 키워드 규칙으로 돕니다.
 
 ## 글꼴
 

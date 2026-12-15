@@ -26,17 +26,19 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import pdf
 from .judge import load_judge
+from .judge.limit import with_daily_limit
 from .ledger import Ledger
 from .pipeline import Pipeline
-from .replay import FIELD_EVENTS, FIELD_PROFILE, ROOT, SAMPLE_EVENTS, SAMPLE_PROFILE, Replayer
+from .replay import DATASETS as ALL_DATASETS
+from .replay import PREBUILT, ROOT, SAMPLE_EVENTS, SAMPLE_PROFILE, Replayer, build_seed, seed_matches
 from .schema import Notice, NoticePayload, Profile
 
 EVENTS = os.environ.get("GLINT_EVENTS", str(SAMPLE_EVENTS))
 PROFILE = os.environ.get("GLINT_PROFILE", str(SAMPLE_PROFILE))
 # 화면에서 바꿔 볼 수 있는 공고 묶음: 이름, 이벤트, 프로필. 처음 온 사람은 첫 번째 것을 받는다
 DATASETS = {
-    "sample": ("시연 예제", EVENTS, PROFILE),
-    **({"field": ("실제 공고", str(FIELD_EVENTS), str(FIELD_PROFILE))} if FIELD_EVENTS.exists() else {}),
+    "sample": (ALL_DATASETS["sample"][0], EVENTS, PROFILE),
+    **{k: (label, str(e), str(p)) for k, (label, e, p) in ALL_DATASETS.items() if k != "sample" and Path(e).exists()},
 }
 SESSIONS = Path(os.environ.get("GLINT_SESSIONS", ROOT / "var" / "sessions"))
 WEB = ROOT / "web"
@@ -46,7 +48,8 @@ MAX_SESSIONS = 300
 
 app = FastAPI(title="GLINT", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(GZipMiddleware, minimum_size=1000)
-judge = load_judge()
+# 공개 주소에서 모델 비용이 끝없이 늘지 않게 하루 모델 요청 수를 막는다 (GLINT_DAILY_REQUESTS)
+judge = with_daily_limit(load_judge(), ROOT / "var" / "daily_usage.json")
 
 # 공고는 외부에서 온 글이다. 화면에서 텍스트로만 넣지만, 만약을 위해 다른 곳의 스크립트와 화면도 막아 둔다.
 CSP = "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
@@ -95,11 +98,12 @@ def _seed_ledger(key: str = "sample") -> Path:
         path = SESSIONS / f"seed-{key}.db"
         _, events, profile = DATASETS[key]
         SESSIONS.mkdir(parents=True, exist_ok=True)
-        with Ledger(path) as db:
-            r = Replayer(db, judge)
-            r.reset(events, profile)
-            for _ in r.play():
-                pass
+        ready = PREBUILT / f"{key}.db"
+        # 같은 데이터를 같은 판정기로 판정해 둔 장부가 있으면 복사만 한다. 오늘 한도를 다 썼어도 복사에는 비용이 없다
+        if seed_matches(ready, events, profile, getattr(judge, "inner", judge).name):
+            shutil.copyfile(ready, path)
+        else:
+            build_seed(path, events, profile, judge, key)
         _seeds[key] = path
     return path
 
@@ -173,6 +177,7 @@ def state(db: Ledger) -> dict:
     return {
         "clock": db.clock,
         "judge": judge.name,
+        "limit": judge.usage() if hasattr(judge, "usage") else None,
         "dataset": dataset_of(db),
         "datasets": {k: v[0] for k, v in DATASETS.items()},
         "replay": {
@@ -258,9 +263,16 @@ def _block(db: Ledger, p: Pipeline, a: Act) -> None:
 
 
 def dataset_of(db: Ledger) -> str:
-    """이 장부에 실린 공고 묶음."""
-    path = db.get_meta("events_path")
-    return next((k for k, (_, events, _p) in DATASETS.items() if events == path), "sample")
+    """이 장부에 실린 공고 묶음. 다른 컴퓨터에서 만든 장부도 있으므로 파일 경로가 아니라 묶음 이름으로 찾는다."""
+    key = db.get_meta("dataset")
+    return key if key in DATASETS else "sample"
+
+
+def _reset(db: Ledger, r: Replayer) -> None:
+    key = dataset_of(db)
+    r.reset(*DATASETS[key][1:])
+    with db.tx():
+        db.set_meta("dataset", key)
 
 
 def _switch(db: Ledger, key: Optional[str]) -> None:
@@ -308,7 +320,7 @@ def _act(db: Ledger, a: Act) -> dict:
     run: dict[str, Callable[[], Any]] = {
         "step": lambda: _step(r),
         "play": lambda: list(r.play()),
-        "reset": lambda: r.reset(*DATASETS[dataset_of(db)][1:]),
+        "reset": lambda: _reset(db, r),
         "dataset": lambda: _switch(db, a.dataset),
         "approve": lambda: p.approve_draft(a.draft_id, a.subject, a.body),
         "reject": lambda: p.reject_draft(a.draft_id),

@@ -182,7 +182,7 @@ summary { padding: 10px 0; color: var(--ink-2); font-weight: 600; cursor: pointe
 .bar .clock span, .bar p { color: var(--ink-2); }
 .bar p { flex: 1 1 240px; }
 .bar p b { color: var(--ink); font-weight: 600; }
-.bar p .plain { display: inline-flex; align-items: center; min-height: 40px; padding: 0 0 0 2px; font-size: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
+.bar p .plain { display: inline; min-height: 0; margin: -10px 0; padding: 10px 0 10px 2px; font-size: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
 
 .toast {
   position: fixed; left: 50%; bottom: 92px; z-index: 5; width: max-content; max-width: min(92vw, 560px); padding: 14px 20px;
