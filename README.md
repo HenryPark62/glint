@@ -36,35 +36,47 @@ GLINT는 반짝이는 빛이라는 뜻입니다. 전공과 역량이 다른 다�
     <td align="center" valign="top" width="20%">
       <a href="https://github.com/hmlanxin1029"><img src="https://github.com/hmlanxin1029.png?size=240" width="112" alt="마란신"></a><br>
       <b>마란신</b><br>
-      <sub>연세대학교</sub><br><br>
-      팀장 · PM<br>
-      <sub>서비스 기획<br>프로젝트 총괄</sub>
+      <sub>연세대학교<br>국제대학원<br>국제학 전공</sub>
     </td>
     <td align="center" valign="top" width="20%">
       <a href="https://github.com/insukkwon"><img src="https://github.com/insukkwon.png?size=240" width="112" alt="권인석"></a><br>
       <b>권인석</b><br>
-      <sub>POSTECH</sub><br><br>
-      시장 조사 총괄<br>
-      <sub>경쟁 서비스 분석<br>데이터 구축</sub>
+      <sub>POSTECH<br>컴퓨터공학과</sub>
     </td>
     <td align="center" valign="top" width="20%">
       <a href="https://github.com/userkim7"><img src="https://github.com/userkim7.png?size=240" width="112" alt="김범구"></a><br>
       <b>김범구</b><br>
-      <sub>서울대학교 기계공학부</sub><br><br>
-      AI Agent 개발<br>
-      <sub>판단 로직<br>Deep Agents 판정기</sub>
+      <sub>서울대학교<br>기계공학부</sub>
     </td>
     <td align="center" valign="top" width="20%">
       <a href="https://github.com/HenryPark62"><img src="https://github.com/HenryPark62.png?size=240" width="112" alt="박우진"></a><br>
       <b>박우진</b><br>
-      <sub>성균관대학교</sub><br><br>
-      시스템 개발<br>
-      <sub>데이터 흐름과 화면</sub>
+      <sub>성균관대학교<br>의학과</sub>
     </td>
     <td align="center" valign="top" width="20%">
       <a href="https://github.com/jechoi2026-00"><img src="https://github.com/jechoi2026-00.png?size=240" width="112" alt="최정은"></a><br>
       <b>최정은</b><br>
-      <sub>성균관대학교</sub><br><br>
+      <sub>성균관대학교<br>의학과</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="20%">
+      팀장 · PM<br>
+      <sub>서비스 기획<br>프로젝트 총괄</sub>
+    </td>
+    <td align="center" valign="top" width="20%">
+      시장 조사 총괄<br>
+      <sub>경쟁 서비스 분석<br>데이터 구축</sub>
+    </td>
+    <td align="center" valign="top" width="20%">
+      AI Agent 개발<br>
+      <sub>판단 로직<br>Deep Agents 판정기</sub>
+    </td>
+    <td align="center" valign="top" width="20%">
+      시스템 개발<br>
+      <sub>데이터 흐름과 화면</sub>
+    </td>
+    <td align="center" valign="top" width="20%">
       AI 판단 검증<br>
       <sub>품질 관리<br>시연 영상 제작</sub>
     </td>
