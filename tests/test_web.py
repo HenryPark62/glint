@@ -219,6 +219,17 @@ def test_pdf_upload_explains_what_it_cannot_read(visitor):
     assert c.get("/api/state").json()["feed"] == []
 
 
+def test_profile_keeps_optional_age_residence_and_school(visitor):
+    c = visitor()
+    s = c.get("/api/state").json()
+    assert (s["profile"]["age"], s["profile"]["residence"], s["profile"]["school"]) == (None, None, None)  # 예전 프로필은 비어 있다
+    out = act(c, "profile", profile={**s["profile"], "age": 24, "residence": "서울", "school": " 가상대학교 "})
+    assert (out["state"]["profile"]["age"], out["state"]["profile"]["residence"], out["state"]["profile"]["school"]) == (24, "서울", "가상대학교")
+    out = act(c, "profile", profile={**s["profile"], "school": "  "})
+    assert out["state"]["profile"]["school"] is None
+    act(c, "profile", 422, profile={**s["profile"], "age": 0})
+
+
 @pytest.mark.parametrize(
     "body",
     [
