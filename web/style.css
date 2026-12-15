@@ -21,8 +21,12 @@
   --side: max(20px, 3.75vw);
 }
 * { box-sizing: border-box; min-width: 0; }
+/* 휴대폰에서 누를 때 회색 상자가 번쩍이지 않게 하고, 대신 :active 로 눌린 모습을 보여 준다 */
+html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+/* 화면 가장자리의 노치와 둥근 모서리(safe area)만큼 비켜 둔다. 컴퓨터에서는 0 이라 달라지지 않는다 */
 body {
   margin: 0; min-height: 100dvh; display: grid; grid-template: auto 1fr auto auto / minmax(0, 1fr);
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
   background: var(--bg); color: var(--ink);
   font: 16px/1.5 Pretendard, "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
   word-break: keep-all; overflow-wrap: anywhere;
@@ -36,18 +40,20 @@ h1, h2, h3, p, dl, dd, ul, ol, fieldset { margin: 0; padding: 0; border: 0; }
 ul, ol { list-style: none; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { border: 0; background: none; cursor: pointer; text-align: start; }
+button, a, label, summary { touch-action: manipulation; } /* 빠르게 두 번 눌러도 화면이 확대되지 않게 */
 :focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
 
+/* 마우스를 올린 모습(:hover)은 마우스가 있는 기기에서만 쓴다. 터치 화면에서는 손을 뗀 뒤에도 남아 있기 때문이다 */
 .solid, .plain, .outline {
   display: inline-flex; align-items: center; justify-content: center;
   min-height: 48px; border-radius: 8px; font-weight: 600; text-decoration: none; white-space: nowrap;
 }
 .solid { padding: 0 20px; background: var(--primary); color: #fff; font-weight: 700; }
-.solid:hover { background: var(--primary-hover); }
+@media (hover: hover) { .solid:hover { background: var(--primary-hover); } }
 .plain { padding: 0 12px; color: var(--primary); }
-.plain:hover { color: var(--primary-hover); text-decoration: underline; text-underline-offset: 4px; }
+@media (hover: hover) { .plain:hover { color: var(--primary-hover); text-decoration: underline; text-underline-offset: 4px; } }
 .outline { padding: 0 18px; border: 1px solid var(--primary); background: var(--card); color: var(--primary); }
-.outline:hover { border-color: var(--primary-hover); background: var(--bg); color: var(--primary-hover); }
+@media (hover: hover) { .outline:hover { border-color: var(--primary-hover); background: var(--bg); color: var(--primary-hover); } }
 .row { display: flex; flex-wrap: wrap; gap: 4px 8px; }
 .busy, .busy button { cursor: progress; }
 
@@ -62,7 +68,7 @@ button { border: 0; background: none; cursor: pointer; text-align: start; }
 .tag.failed { background: var(--card); color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--edge); }
 
 /* 위쪽 */
-.top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; padding: 24px var(--side) 18px; }
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; padding: calc(24px + env(safe-area-inset-top)) var(--side) 18px; }
 .brand { display: flex; align-items: center; gap: 8px; font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
 .brand img { flex: none; width: 34px; height: 34px; }
 .top h1 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; flex: 1 1 280px; font-size: 17px; font-weight: 500; }
@@ -82,7 +88,7 @@ main { display: flex; flex-direction: column; gap: 36px; padding: 6px var(--side
   border: 1px solid var(--line); border-radius: 12px; background: var(--card);
 }
 .poster-button { display: block; width: 100%; padding: 0; border-radius: 8px; container-type: inline-size; transition: transform .2s; }
-.poster-button:hover { transform: translateY(-3px); }
+@media (hover: hover) { .poster-button:hover { transform: translateY(-3px); } }
 .poster {
   position: relative; display: flex; flex-direction: column; gap: 2cqw;
   aspect-ratio: 5 / 6; overflow: hidden; padding: 6.4cqw; border: 1px solid var(--line); border-radius: 8px;
@@ -104,12 +110,14 @@ main { display: flex; flex-direction: column; gap: 36px; padding: 6px var(--side
 .lit .plain { color: var(--ink-2); }
 /* 버튼 색도 판단을 따른다. 알림은 파랑, 보류는 딥 청록, 침묵은 테두리만 */
 .lit.notify .solid, .detail.notify .say .solid { background: var(--notify-btn); }
-.lit.notify .solid:hover, .detail.notify .say .solid:hover { background: var(--notify-btn-hover); }
+@media (hover: hover) { .lit.notify .solid:hover, .detail.notify .say .solid:hover { background: var(--notify-btn-hover); } }
 .lit.silent .solid, .lit.failed .solid, .detail.silent .say .solid, .detail.failed .say .solid {
   border: 1px solid var(--edge); background: var(--card); color: var(--silent-text); font-weight: 600;
 }
-.lit.silent .solid:hover, .lit.failed .solid:hover, .detail.silent .say .solid:hover, .detail.failed .say .solid:hover {
-  border-color: var(--ink-3); color: var(--ink);
+@media (hover: hover) {
+  .lit.silent .solid:hover, .lit.failed .solid:hover, .detail.silent .say .solid:hover, .detail.failed .say .solid:hover {
+    border-color: var(--ink-3); color: var(--ink);
+  }
 }
 .lit.silent h2, .lit.silent .why { color: var(--ink-3); }
 #closed:empty { display: none; }
@@ -120,7 +128,7 @@ summary { padding: 10px 0; color: var(--ink-2); font-weight: 600; cursor: pointe
 .shelf-head h2 { margin-right: 8px; font-size: 17px; font-weight: 600; }
 .chips { display: flex; flex-wrap: wrap; gap: 2px; }
 .chip { min-height: 44px; padding: 0 9px; color: var(--ink-2); font-size: 14px; white-space: nowrap; }
-.chip:hover { color: var(--ink); }
+@media (hover: hover) { .chip:hover { color: var(--ink); } }
 .chip[aria-pressed="true"] { color: var(--primary); font-weight: 700; box-shadow: inset 0 -2px 0 var(--primary); }
 .shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
 .dim {
@@ -129,7 +137,7 @@ summary { padding: 10px 0; color: var(--ink-2); font-weight: 600; cursor: pointe
   background: var(--silent-bg); color: var(--silent-text); font-size: 14px; line-height: 1.4;
 }
 .dim b { font-size: 15px; }
-.dim:hover { border-color: var(--line); background: var(--card); color: var(--ink); }
+@media (hover: hover) { .dim:hover { border-color: var(--line); background: var(--card); color: var(--ink); } }
 
 /* Agent 칸 */
 .agent { display: flex; flex-direction: column; border-top: 1px solid var(--line); background: var(--card); }
@@ -142,7 +150,7 @@ summary { padding: 10px 0; color: var(--ink-2); font-weight: 600; cursor: pointe
 .feed .did { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--ink-2); }
 .feed .tag { min-height: 22px; padding: 0 9px; font-size: 12px; }
 .name { padding: 0; font-weight: 600; }
-.name:hover { color: var(--primary); text-decoration: underline; text-underline-offset: 4px; }
+@media (hover: hover) { .name:hover { color: var(--primary); text-decoration: underline; text-underline-offset: 4px; } }
 .feed .quiet, .feed .quiet .did, .feed .quiet .name { color: var(--ink-3); }
 .feed .quiet .name { font-weight: 500; }
 .feed .mine { align-self: flex-end; max-width: 85%; padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
@@ -152,7 +160,7 @@ summary { padding: 10px 0; color: var(--ink-2); font-weight: 600; cursor: pointe
 .asks li { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 8px; }
 /* 같은 메일 버튼이 카드에도 있으므로 여기서는 테두리만 쓴다. 진한 버튼은 화면에 꼭 필요한 것만 둔다 */
 .asks .solid { flex: none; min-height: 44px; padding: 0 14px; border: 1px solid var(--primary); background: var(--card); color: var(--primary); }
-.asks .solid:hover { border-color: var(--primary-hover); background: var(--bg); color: var(--primary-hover); }
+@media (hover: hover) { .asks .solid:hover { border-color: var(--primary-hover); background: var(--bg); color: var(--primary-hover); } }
 .composer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; padding: 14px 24px 18px; border-top: 1px solid var(--line); }
 .composer label { grid-column: 1 / -1; font-size: 15px; font-weight: 600; }
 .composer textarea {
@@ -176,7 +184,8 @@ summary { padding: 10px 0; color: var(--ink-2); font-weight: 600; cursor: pointe
 /* 시연 조작 */
 .bar {
   position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 28px;
-  padding: 12px var(--side); border-top: 1px solid var(--line); background: var(--card); box-shadow: 0 -6px 20px #14323a0f;
+  padding: 12px var(--side) calc(12px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line); background: var(--card); box-shadow: 0 -6px 20px #14323a0f;
 }
 .bar:empty { display: none; }
 .bar .clock { display: flex; gap: 10px; }
@@ -195,7 +204,7 @@ summary { padding: 10px 0; color: var(--ink-2); font-weight: 600; cursor: pointe
 
 /* 대화 상자 */
 dialog {
-  width: min(1080px, 100vw - 32px); max-width: none; max-height: min(860px, 100dvh - 32px); padding: 0; border: 0; overflow: auto;
+  width: min(1080px, 100vw - 32px - env(safe-area-inset-left) - env(safe-area-inset-right)); max-width: none; max-height: min(860px, 100dvh - 32px); padding: 0; border: 0; overflow: auto;
   border-radius: 12px; background: var(--card); color: var(--ink); box-shadow: 0 24px 64px #14323a40;
 }
 dialog::backdrop { background: #14323a99; }
@@ -232,7 +241,7 @@ mark { padding: 3px 2px; background: var(--mark); color: inherit; -webkit-box-de
 .log { display: grid; gap: 10px; padding: 6px 0; }
 .log li { display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 12px; }
 
-.form { width: min(680px, 100vw - 32px); }
+.form { width: min(680px, 100vw - 32px - env(safe-area-inset-left) - env(safe-area-inset-right)); }
 dialog.form { padding: 32px; }
 .form h2 { margin-bottom: 8px; padding-right: 64px; font-size: 28px; line-height: 1.25; font-weight: 800; letter-spacing: -0.02em; }
 .form h2 + p { color: var(--ink-2); }
@@ -281,12 +290,12 @@ dialog.form { padding: 32px; }
   .say h2 { font-size: 34px; }
 }
 @media (max-width: 640px) {
-  .top { gap: 4px 12px; padding-block: 18px 10px; }
+  .top { gap: 4px 12px; padding-block: calc(18px + env(safe-area-inset-top)) 10px; }
   .top .brand { margin-right: auto; }
   .top h1 { order: 5; flex-basis: 100%; }
-  .top .outline, .top .plain { padding: 0 12px; font-size: 15px; }
+  .top #open-profile, .top .to-agent { display: none; } /* 아래 탭에 같은 버튼이 있다 */
   main { gap: 28px; padding-top: 0; }
-  .agent { scroll-margin-top: 8px; }
+  #shelf, .agent { scroll-margin-top: calc(12px + env(safe-area-inset-top)); }
   .wall:not(.empty), .shelf, .chips { display: flex; flex-wrap: nowrap; margin-inline: calc(var(--side) * -1); padding-inline: var(--side); overflow-x: auto; scrollbar-width: none; }
   .wall:not(.empty) { gap: 14px; padding-block: 4px; scroll-snap-type: x mandatory; scroll-padding-inline: var(--side); }
   .lit { flex: 0 0 64%; max-width: none; scroll-snap-align: start; }
@@ -295,12 +304,86 @@ dialog.form { padding: 32px; }
   .shelf-head .chips { flex-basis: 100%; }
   .dim { flex: 0 0 150px; min-height: 112px; }
   .chip { flex: none; }
-  .bar { gap: 2px 12px; padding-block: 10px; }
-  .bar p { order: 3; flex-basis: 100%; font-size: 14px; }
-  .bar .clock { flex: 1; }
+  /* 시연 조작은 아래 탭 바로 위에 붙인다. 문서 끝에 자리를 차지하므로 마지막 내용이 그 뒤에 가려지지 않는다 */
+  .bar { bottom: calc(var(--tab-h) + env(safe-area-inset-bottom)); gap: 0 12px; padding-block: 4px 6px; }
+  .bar p { order: 3; flex-basis: 100%; font-size: 14px; line-height: 1.4; }
+  .bar p .plain { margin-block: -12px; padding-block: 12px; }
+  /* 시계 옆에 버튼이 다 들어가지 않으면 버튼 묶음만 다음 줄 오른쪽으로 내린다. 360px 에서도 버튼 셋이 한 줄에 든다 */
+  .bar .clock { flex: 1 1 auto; }
   .bar .clock span { display: none; }
-  .bar .solid, .bar .plain { min-height: 44px; padding: 0 12px; font-size: 15px; }
-  .toast { bottom: 120px; }
-  dialog.form { padding: 24px 20px; }
+  .bar .solid, .bar .plain { min-height: 44px; padding: 0 10px; font-size: 14px; }
+  .bar .solid { padding: 0 12px; }
+  .bar .row { gap: 0 2px; margin-left: auto; justify-content: flex-end; }
+  /* 안내는 아래 탭과 시연 조작 위에 뜬다. --dock 은 두 막대의 높이로 app.js 가 잰다 */
+  .toast { bottom: calc(var(--dock, 160px) + 12px); pointer-events: none; } /* 잠깐 버튼 위에 떠도 누르는 것은 막지 않는다 */
+  dialog .toast { bottom: calc(20px + env(safe-area-inset-bottom)); }
+  dialog.form { padding: calc(24px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom)); }
   .cols { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* --- 휴대폰에서 앱처럼 (640px 이하) ------------------------------------------------
+   아래 탭, 화면을 꽉 채우는 대화 상자, 노치를 비켜 둔 여백. 640px 보다 넓은 화면에서는 아무것도 바뀌지 않는다 */
+.tabs { display: none; }
+@media (max-width: 640px) {
+  :root { --tab-h: 58px; }
+  html { scroll-padding-bottom: calc(var(--dock, 160px) + 8px); } /* 포커스나 새 공고로 옮겨 갈 때 막대 뒤에 숨지 않게 */
+  body { padding-bottom: calc(var(--tab-h) + env(safe-area-inset-bottom)); }
+
+  .tabs {
+    position: fixed; inset: auto 0 0; z-index: 4; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+    padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    border-top: 1px solid var(--line); background: var(--card);
+    -webkit-user-select: none; user-select: none;
+  }
+  .tabs a, .tabs button {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    min-height: var(--tab-h); padding: 0 2px; color: var(--ink-3); font-size: 12px; font-weight: 600; line-height: 1.2;
+    text-align: center; text-decoration: none; white-space: nowrap; -webkit-touch-callout: none;
+  }
+  .tabs .icon { display: grid; place-items: center; width: 56px; height: 30px; border-radius: 999px; transition: background-color .2s; }
+  .tabs svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .tabs [aria-current] { color: var(--primary); font-weight: 700; }
+  .tabs [aria-current] .icon { background: var(--tint); }
+  .tabs :focus-visible { outline-offset: -3px; }
+
+  /* Agent 기록의 공고 이름은 글자 한 줄이라, 누르는 자리를 위아래로 44px 넘게 넓힌다 */
+  .feed .name { position: relative; }
+  .feed .name::after { content: ""; position: absolute; inset: -12px -4px; }
+
+  /* 대화 상자는 화면을 꽉 채우고, 닫기 버튼은 내려도 오른쪽 위에 남는다. 뒤의 화면은 스크롤되지 않는다 */
+  html:has(dialog[open]) { overflow: hidden; }
+  dialog, .form { width: 100%; }
+  dialog {
+    height: 100dvh; max-height: none; margin: 0; border-radius: 0; box-shadow: none; overscroll-behavior: contain;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  dialog.form { padding-inline: calc(20px + env(safe-area-inset-left)) calc(20px + env(safe-area-inset-right)); }
+  dialog[open] { animation: sheet-up .28s ease-out; }
+  .close {
+    position: fixed; top: calc(10px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right));
+    padding: 0 16px; border: 1px solid var(--line); border-radius: 999px; background: var(--card);
+    box-shadow: 0 2px 10px color-mix(in srgb, var(--ink) 14%, transparent); text-decoration: none;
+  }
+  .say .label, .form h2 { padding-right: 84px; }
+}
+@keyframes sheet-up { from { opacity: 0; transform: translateY(32px); } }
+/* 입력란 글자가 16px 보다 작으면 아이폰이 누를 때마다 화면을 확대한다. 가로로 눕힌 휴대폰도 같다 */
+@media (max-width: 640px), (pointer: coarse) {
+  input, select, textarea, .composer textarea { font-size: max(16px, 1em); }
+}
+
+/* 터치 화면에서 눌린 모습. 마우스를 올렸을 때와 같은 색을 누르는 동안만 보여 준다 */
+@media (hover: none) {
+  .solid:active { background: var(--primary-hover); }
+  .lit.notify .solid:active, .detail.notify .say .solid:active { background: var(--notify-btn-hover); }
+  .asks .solid:active, .outline:active { border-color: var(--primary-hover); background: var(--bg); color: var(--primary-hover); }
+  .lit.silent .solid:active, .lit.failed .solid:active, .detail.silent .say .solid:active, .detail.failed .say .solid:active {
+    border-color: var(--ink-3); background: var(--silent-bg); color: var(--ink);
+  }
+  .plain:active, .name:active, .close:active { color: var(--primary-hover); text-decoration: underline; text-underline-offset: 4px; }
+  .poster-button:active { transform: scale(.98); transition-duration: .08s; }
+  .chip:active { color: var(--ink); background: var(--silent-bg); }
+  .dim:active { border-color: var(--line); background: var(--card); color: var(--ink); }
+  .picks label:active span { background: var(--bg); }
+  .tabs a:active .icon, .tabs button:active .icon { background: color-mix(in srgb, var(--tint) 55%, var(--card)); }
 }

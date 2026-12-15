@@ -2,11 +2,17 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Glimy ✦</title>
 <meta name="description" content="쏟아지는 공모전·해커톤 공고를 대신 읽고, 내가 지원할 수 있는 것만 보여 주는 개인 Agent">
 <meta name="theme-color" content="#F5FBFA">
 <link rel="icon" href="/static/logo.png" type="image/png">
+<link rel="manifest" href="/static/manifest.json">
+<link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png" sizes="180x180">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Glimy">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="preload" href="/static/fonts/Pretendard.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/style.css">
 </head>
@@ -38,6 +44,13 @@
 </aside>
 
 <footer class="bar" id="bar" aria-label="시연 조작"></footer>
+<!-- 휴대폰(640px 이하)에서만 보이는 아래 탭. 앞의 셋은 그 칸으로 옮겨 가고, 프로필은 내 프로필 창을 연다 -->
+<nav class="tabs" id="tabs" aria-label="화면 바로 가기">
+  <a href="#wall" data-tab="wall" aria-current="true"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="9.5" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="9.5" rx="1.5"/><path d="M4 17h6M14 17h6M4 20.5h3.5M14 20.5h3.5"/></svg></span>공고</a>
+  <a href="#shelf" data-tab="shelf"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4"/></svg></span>제외된 공고</a>
+  <a href="#agent" data-tab="agent"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4c.7 4.9 2.6 6.8 7.5 7.5-4.9.7-6.8 2.6-7.5 7.5-.7-4.9-2.6-6.8-7.5-7.5C8.4 10.8 10.3 8.9 11 4z"/><path d="M19 2.5v4M17 4.5h4"/></svg></span>활동 기록</a>
+  <button type="button" data-tab="profile"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c.6-3.9 3.6-6 7.5-6s6.9 2.1 7.5 6"/></svg></span>프로필</button>
+</nav>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <dialog id="sheet" aria-labelledby="sheet-title"></dialog>
 <noscript>이 화면은 자바스크립트를 켜야 볼 수 있습니다.</noscript>
