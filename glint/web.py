@@ -192,6 +192,8 @@ def state(db: Ledger) -> dict:
         {
             **{k: s[k] for k in ("judgment_id", "opp_id", "title", "source", "original", "reason_code", "reason", "at")},
             "quotes": [x["quote"] for x in s["evidence"]],
+            # 「알림에서 제외한 공고」 칸의 흐린 포스터를 벽의 포스터와 같은 그림으로 그리려고 넣는다
+            "category": getattr(db.notice(s["opp_id"]), "category", None),
             "can_restore": s["reason_code"] == "excluded_by_user" and s["opp_id"] in silent_now,
         }
         for s in db.silent_log()
