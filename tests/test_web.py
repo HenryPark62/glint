@@ -5,6 +5,7 @@ import os
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -366,3 +367,21 @@ def test_nickname_can_be_restored_after_the_server_forgets(visitor):
     s = act(c, "nickname", nickname="")["state"]  # 지운 이름도 저장한 것이다. 기본 이름으로 돌아가지 않는다
     assert (s["nickname"], s["nickname_saved"]) == ("", True)
     assert act(c, "dataset", dataset="field")["state"]["nickname_saved"] is True
+
+
+def test_silent_items_carry_the_poster_category(visitor):
+    """「알림에서 제외한 공고」 칸은 흐린 포스터로 보여 준다. 벽의 포스터와 같은 그림이 되도록 활동 유형을 함께 보낸다."""
+    s = visitor(empty=False).get("/api/state").json()
+    by_title = {x["title"]: x["category"] for x in s["silent"]}
+    assert by_title["가상전자 대학생 서포터즈 7기"] == "서포터즈" and by_title["2027 겨울 스타트업 캠프"] == "창업"
+    assert all("category" in x for x in s["silent"])
+
+
+def test_service_page_has_no_inline_script_or_style(visitor):
+    """CSP(default-src 'self')가 막는 인라인 스크립트와 스타일을 화면 파일에 쓰지 않는다."""
+    page = visitor(empty=False).get("/").text
+    assert "style=" not in page and "<style" not in page
+    assert all('src="/static/' in tag for tag in re.findall(r"<script[^>]*>", page))
+    js = "".join(p.read_text(encoding="utf-8") for p in Path(web.WEB).glob("*.js"))
+    assert 'setAttribute("style"' not in js and "setAttribute('style'" not in js
+    assert "https://" not in (Path(web.WEB) / "style.css").read_text(encoding="utf-8")  # 글꼴과 그림은 같은 주소에서만
