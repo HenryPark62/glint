@@ -99,13 +99,18 @@ GLINT는 반짝이는 빛이라는 뜻입니다. 전공과 역량이 다른 다�
 
 ## 디자인 후보
 
-첫 화면을 새로 만들기 위해 준비한 시안 세 개입니다. 아직 고르는 중입니다. PC 화면, 자격이 확인되는 순간의 반짝임, 실제 화면에 넣을 때 바뀌는 부분은 [디자인 후보 문서](docs/디자인_후보.md)에 있습니다.
+첫 화면을 새로 만들기 위해 준비한 시안 여섯 개입니다. 지금 실제 화면은 **B 스포트라이트**로 바꾸고 있고, 나머지 후보도 비교할 수 있게 남겨 둡니다. D·E·F는 비슷한 서비스(대티즌, 공모전알고, 슥삭)의 쓰는 방식을 하나씩 참고했습니다. PC 화면, 자격이 확인되는 순간의 반짝임, 실제 화면에 넣을 때 바뀌는 부분은 [디자인 후보 문서](docs/디자인_후보.md)에 있습니다.
 
 <table align="center">
 <tr>
 <td align="center" width="33%"><a href="docs/디자인_후보.md"><img src="docs/design/A-phone.png" width="220" alt="시안 A 오늘의 브리핑 휴대폰 첫 화면"></a><br><b>A · 오늘의 브리핑</b><br><sub>이번 주 결과를 먼저 보여 주는 아침 브리핑</sub></td>
-<td align="center" width="33%"><a href="docs/디자인_후보.md"><img src="docs/design/B-phone.png" width="220" alt="시안 B 스포트라이트 휴대폰 첫 화면"></a><br><b>B · 스포트라이트</b><br><sub>슬로건과 티켓 카드가 주인공인 게시판</sub></td>
+<td align="center" width="33%"><a href="docs/디자인_후보.md"><img src="docs/design/B-phone.png" width="220" alt="시안 B 스포트라이트 휴대폰 첫 화면"></a><br><b>B · 스포트라이트</b> ✦ 적용 중<br><sub>슬로건과 티켓 카드가 주인공인 게시판</sub></td>
 <td align="center" width="33%"><a href="docs/디자인_후보.md"><img src="docs/design/C-phone.png" width="220" alt="시안 C Glimy와 대화 휴대폰 첫 화면"></a><br><b>C · Glimy와 대화</b><br><sub>Glimy가 먼저 말을 거는 메신저</sub></td>
+</tr>
+<tr>
+<td align="center" width="33%"><a href="docs/디자인_후보.md#d--glimy에게-묻기"><img src="docs/design/D-phone.png" width="220" alt="시안 D Glimy에게 묻기 휴대폰 첫 화면"></a><br><b>D · Glimy에게 묻기</b><br><sub>입력창 하나로 묻고, 붙여 넣고, 걸러 봄 (대티즌 참고)</sub></td>
+<td align="center" width="33%"><a href="docs/디자인_후보.md#e--이번-주-큐레이션"><img src="docs/design/E-phone.png" width="220" alt="시안 E 이번 주 큐레이션 휴대폰 첫 화면"></a><br><b>E · 이번 주 큐레이션</b><br><sub>대표 공고와 판단별 줄로 비교하는 잡지 (공모전알고 참고)</sub></td>
+<td align="center" width="33%"><a href="docs/디자인_후보.md#f--내-일정"><img src="docs/design/F-phone.png" width="220" alt="시안 F 내 일정 휴대폰 첫 화면"></a><br><b>F · 내 일정</b><br><sub>마감 달력과 할 일을 챙겨 주는 일정표 (슥삭 참고)</sub></td>
 </tr>
 </table>
 
