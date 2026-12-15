@@ -1,13 +1,13 @@
 <div align="center">
 
-<h1>GLINT ✦</h1>
+<h1>Glimy ✦</h1>
 
 수많은 공고 속, 나만의 기회가 반짝.<br>
 <sub>Your opportunities, in a new light.</sub>
 
 <br>
 
-<a href="https://glint-8l41.onrender.com"><img src="docs/screenshot.png" width="880" alt="GLINT 첫 화면. 밝은 바탕 왼쪽에 확인할 공고 3건이 포스터 카드로 걸려 있고, 카드마다 알림 또는 보류 표시가 붙어 있다. 맨 위에는 이번 주에 온 공고 12건과 알림 2건, 보류 2건, 침묵 8건이 나온다. 아래에는 넘긴 공고 8건이 이유와 함께 놓여 있다. 오른쪽 Agent 칸에는 공고를 처리한 기록, 주최 측에 보낼 문의, 공고를 붙여 넣거나 PDF를 올리는 입력창이 있다."></a>
+<a href="https://glint-8l41.onrender.com"><img src="docs/screenshot.png" width="880" alt="Glimy 첫 화면. 밝은 바탕 왼쪽에 확인할 공고 3건이 포스터 카드로 걸려 있고, 카드마다 알림 또는 보류 표시가 붙어 있다. 맨 위에는 이번 주에 온 공고 12건과 알림 2건, 보류 2건, 침묵 8건이 나온다. 아래에는 넘긴 공고 8건이 이유와 함께 놓여 있다. 오른쪽 Agent 칸에는 공고를 처리한 기록, 주최 측에 보낼 문의, 공고를 붙여 넣거나 PDF를 올리는 입력창이 있다."></a>
 
 ![Python 3.11](https://img.shields.io/badge/Python-3.11-0B7C78?style=flat-square&logo=python&logoColor=white) ![LangChain Deep Agents](https://img.shields.io/badge/LangChain-Deep_Agents-0B7C78?style=flat-square&logo=langchain&logoColor=white) ![FastAPI](https://img.shields.io/badge/FastAPI-0B7C78?style=flat-square&logo=fastapi&logoColor=white) ![SQLite](https://img.shields.io/badge/SQLite-0B7C78?style=flat-square&logo=sqlite&logoColor=white) ![Render](https://img.shields.io/badge/Render-0B7C78?style=flat-square&logo=render&logoColor=white)
 
@@ -21,9 +21,9 @@
 
 학교 공지, 공모전 사이트, 단톡방에는 매주 공고가 쏟아집니다. 막상 열어 보면 대학원생만 되거나, 일정이 겹치거나, 며칠 전에 본 그 공고입니다.
 
-GLINT는 이 공고들을 대신 읽습니다. 지원할 수 있는 공고는 벽에 포스터로 걸고, 자격이 애매하면 주최 측에 보낼 메일을 써 두고, 나머지는 조용히 넘깁니다. 넘긴 공고도 이유와 함께 남아 있어 나중에 열어 볼 수 있습니다.
+Glimy는 이 공고들을 대신 읽습니다. 지원할 수 있는 공고는 벽에 포스터로 걸고, 자격이 애매하면 주최 측에 보낼 메일을 써 두고, 나머지는 조용히 넘깁니다. 넘긴 공고도 이유와 함께 남아 있어 나중에 열어 볼 수 있습니다.
 
-팀 GLINT가 2026 LangChain Personal Agent Hackathon에 내려고 만들고 있습니다.
+Glimy(글리미)는 GLINT와 My를 합친 이름으로, 수많은 공고 속에서 나에게 맞는 기회를 발견하는 순간을 뜻합니다. 팀 GLINT가 2026 LangChain Personal Agent Hackathon에 내려고 만들고 있습니다.
 
 ## Team
 
@@ -102,7 +102,7 @@ Deep Agents 판정기가 거친 단계(규칙 검사, 모델 요청, 도구 호�
 <img src="docs/mail.png" width="33%" alt="주최 측에 지원 자격을 묻는 메일 초안 화면.">
 </p>
 
-포스터를 누르면 공고 원문이 열리고, 판단에 쓴 문장에 형광펜이 그어져 있습니다. 위 공고는 재학생 대상인데 활동이 졸업한 뒤에 시작합니다. 이럴 때 GLINT는 멋대로 결론 내리지 않고 문의 메일을 써 둡니다. 보낼지 말지는 사용자가 정합니다.
+포스터를 누르면 공고 원문이 열리고, 판단에 쓴 문장에 형광펜이 그어져 있습니다. 위 공고는 재학생 대상인데 활동이 졸업한 뒤에 시작합니다. 이럴 때 Glimy는 멋대로 결론 내리지 않고 문의 메일을 써 둡니다. 보낼지 말지는 사용자가 정합니다.
 
 [glint-8l41.onrender.com](https://glint-8l41.onrender.com)에서 이 순서로 눌러 보세요. 한동안 접속이 없었다면 첫 화면이 뜨는 데 1분쯤 걸립니다.
 

@@ -46,7 +46,7 @@ COOKIE = "glint_sid"
 KEEP_SECONDS = 24 * 3600
 MAX_SESSIONS = 300
 
-app = FastAPI(title="GLINT", docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="Glimy", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 # 공개 주소에서 모델 비용이 끝없이 늘지 않게 하루 모델 요청 수를 막는다 (GLINT_DAILY_REQUESTS)
 judge = with_daily_limit(load_judge(), ROOT / "var" / "daily_usage.json")
