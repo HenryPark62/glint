@@ -17,12 +17,24 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage  # noqa
 from langchain_core.outputs import ChatGeneration, ChatResult  # noqa: E402
 
 from glint.judge import load_judge  # noqa: E402
-from glint.judge.deep_agent import READ_TOOLS, DeepAgentJudge, scope_problem, task_message  # noqa: E402
+from glint.judge.deep_agent import (  # noqa: E402
+    CLAUDE_MAX_TOKENS, READ_TOOLS, DeepAgentJudge, model_spec, scope_problem, setup_log, task_message,
+)
 from glint.judge.stub import RuleStubJudge  # noqa: E402
 from glint.scenarios import run_scenarios  # noqa: E402
 from glint.schema import JudgeContext, Profile  # noqa: E402
 
 from test_glint import judgment, make, notice_event, play_all  # noqa: E402,F401
+
+
+@pytest.fixture(autouse=True)
+def judge_log(tmp_path, monkeypatch):
+    """실행 기록을 시험마다 임시 파일로 돌린다. 돌려주는 함수는 지금까지 적힌 줄을 읽는다."""
+    path = tmp_path / "judge.log"
+    monkeypatch.setenv("GLINT_LOG", str(path))
+    yield lambda: [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+    monkeypatch.setenv("GLINT_LOG", "off")
+    setup_log()  # 파일을 닫아 임시 폴더를 지울 수 있게 한다
 
 
 def _reads(ctx, opp_id=None, tag="c"):
@@ -59,16 +71,19 @@ def _answer(ctx, results, quote=True):
 
 class Scripted(BaseChatModel):
     mode: str = "ok"
+    kind: str = "glint-scripted"  # "anthropic-chat" 이면 Claude 처럼 최종 답을 JSON 글로 낸다
     bound: list = []
+    bind_kwargs: dict = {}
     requests: int = 0
     seen: list = []  # 마지막 요청에서 모델이 본 도구 결과 (이름, 상태, 내용 앞부분)
 
     @property
     def _llm_type(self) -> str:
-        return "glint-scripted"
+        return self.kind
 
     def bind_tools(self, tools, **kwargs):
         self.bound = [t.get("name") if isinstance(t, dict) else getattr(t, "name", None) for t in tools]
+        self.bind_kwargs = kwargs
         return self
 
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
@@ -80,10 +95,15 @@ class Scripted(BaseChatModel):
         results = {m.name: json.loads(m.content) if isinstance(m.content, str) else m.content
                    for m in tool_messages if m.status == "success" and m.name in READ_TOOLS}
 
-        def say(*tool_calls, usage=None):
-            return ChatResult(generations=[ChatGeneration(message=AIMessage(content="", tool_calls=list(tool_calls), usage_metadata=usage))])
+        def say(*parts, usage=None):
+            # Gemini 방식의 최종 답은 JudgeResult 도구 호출이고, Claude 방식의 최종 답은 JSON 글이다
+            text = "".join(p for p in parts if isinstance(p, str))
+            calls = [p for p in parts if not isinstance(p, str)]
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content=text, tool_calls=calls, usage_metadata=usage))])
 
         def final(args):
+            if self.kind.startswith("anthropic"):
+                return json.dumps(args, ensure_ascii=False)
             return {"name": "JudgeResult", "args": args, "id": f"r{self.requests}"}
 
         first = self.requests == 1
@@ -103,8 +123,8 @@ class Scripted(BaseChatModel):
                    usage={"input_tokens": 100, "output_tokens": 20, "total_tokens": 120})
 
 
-def run_one(make, mode, **judge_kw):
-    model = Scripted(mode=mode)
+def run_one(make, mode, kind="glint-scripted", **judge_kw):
+    model = Scripted(mode=mode, kind=kind)
     r = make([notice_event("A")], judge=DeepAgentJudge(model=model, **judge_kw))
     play_all(r)
     return r, model, judgment(r, "A"), r.db.all("SELECT * FROM attempts ORDER BY n")
@@ -145,6 +165,78 @@ def test_retry_tells_the_agent_what_failed():
     text = task_message(ctx, ["s99: 원문에 없는 구간입니다"])
     assert JudgeContext.model_validate_json(text.split("요청: ", 1)[1].split("\n", 1)[0]) == ctx
     assert text.endswith("이전 시도의 문제: s99: 원문에 없는 구간입니다")
+
+
+# --- Claude 와 Gemini 고르기 ------------------------------------------------------
+
+
+def test_model_setting_picks_the_provider():
+    assert model_spec("gemini-2.5-flash") == ("google_genai", "gemini-2.5-flash")
+    assert model_spec("gemini:gemini-2.5-flash") == ("google_genai", "gemini-2.5-flash")
+    assert model_spec("google_genai:gemini-2.5-flash") == ("google_genai", "gemini-2.5-flash")
+    assert model_spec("claude-opus-5-5") == ("anthropic", "claude-opus-5-5")
+    assert model_spec("claude:claude-opus-5-5") == ("anthropic", "claude-opus-5-5")
+    assert model_spec(" Anthropic:claude-haiku-5-5 ") == ("anthropic", "claude-haiku-5-5")
+    for bad in ("openai:gpt", "claude:", ":x"):
+        with pytest.raises(RuntimeError, match="GLINT_MODEL"):
+            model_spec(bad)
+
+
+def test_claude_style_model_runs_all_planned_scenarios():
+    judge = DeepAgentJudge(model=Scripted(kind="anthropic-chat"))
+    failed = [f"{c.scenario}: {c.detail}" for c in run_scenarios(judge) if not c.ok]
+    assert not failed
+
+
+def test_claude_answers_with_its_own_structured_output_not_a_forced_tool(make):
+    r, model, j, attempts = run_one(make, "ok", kind="anthropic-chat")
+    assert sorted(model.bound) == sorted(READ_TOOLS)  # JudgeResult 도구를 붙이지 않는다
+    assert "tool_choice" not in model.bind_kwargs  # 도구 호출을 강제하지 않는다
+    assert model.bind_kwargs["response_format"]["json_schema"]["name"] == "JudgeResult"
+    assert (j["decision"], j["verified"], model.requests) == ("NOTIFY", 1, 2)
+    assert (attempts[0]["input_tokens"], attempts[0]["output_tokens"]) == (100, 20)
+
+
+def test_gemini_style_model_is_forced_to_call_the_result_tool(make):
+    r, model, j, attempts = run_one(make, "ok")
+    assert model.bind_kwargs.get("tool_choice") == "any" and "response_format" not in model.bind_kwargs
+
+
+@pytest.mark.parametrize("mode", ["no_reads", "other_notice_only"])
+def test_claude_answer_given_without_reading_is_an_error(make, mode):
+    r, model, j, attempts = run_one(make, mode, kind="anthropic-chat")
+    assert (j["status"], j["decision"]) == ("error", None)
+    assert all("답하기 전에 읽지 않은 자료" in a["errors"][0] for a in attempts)
+
+
+def test_claude_answer_that_is_not_the_result_shape_is_an_error(make, monkeypatch):
+    monkeypatch.setitem(globals(), "_answer", lambda ctx, results, quote=True: {"decision": "MAYBE"})
+    r, model, j, attempts = run_one(make, "ok", kind="anthropic-chat")
+    assert (j["status"], j["decision"]) == ("error", None)
+
+
+def test_real_claude_client_sends_no_forced_tool_choice(make, monkeypatch):
+    """실제 ChatAnthropic 객체가 만드는 요청 본문을 본다. 요청은 보내지 않고 응답은 각본으로 대신한다."""
+    anthropic = pytest.importorskip("langchain_anthropic")
+    monkeypatch.setenv("GLINT_MODEL", "claude:claude-opus-5-5")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-not-a-real-key")
+    script, payloads = Scripted(kind="anthropic-chat"), []
+
+    def generate(self, messages, stop=None, run_manager=None, **kwargs):
+        payloads.append(self._get_request_payload(messages, stop=stop, **kwargs))
+        return script._generate(messages)
+
+    monkeypatch.setattr(anthropic.ChatAnthropic, "_generate", generate)
+    r = make([notice_event("A")], judge=DeepAgentJudge())
+    play_all(r)
+
+    assert judgment(r, "A")["decision"] == "NOTIFY" and len(payloads) == 2
+    for p in payloads:
+        assert "tool_choice" not in p
+        assert sorted(t["name"] for t in p["tools"]) == sorted(READ_TOOLS)
+        assert p["output_config"]["format"]["type"] == "json_schema"
+        assert (p["model"], p["max_tokens"]) == ("claude-opus-5-5", CLAUDE_MAX_TOKENS)
+    assert r.db.one("SELECT model FROM attempts")["model"] == "claude-opus-5-5"
 
 
 # --- 규칙 검사 ------------------------------------------------------------------
@@ -229,3 +321,71 @@ def test_scope_problem():
     assert "버전 2" in scope_problem(ctx, "read_notice", {"opp_id": "OPP-001"})
     assert "OPP-001" in scope_problem(ctx, "read_faq", {"opp_id": "OPP-002"})
     assert "쓸 수 없습니다" in scope_problem(ctx, "write_file", {"file_path": "/x"})
+
+
+# --- 실행 기록 ------------------------------------------------------------------
+
+
+def test_log_has_one_line_per_judgment_with_what_happened(make, judge_log):
+    r, model, j, attempts = run_one(make, "ok")
+    (line,) = judge_log()
+    assert (line["ok"], line["path"], line["opp_id"], line["version"], line["trigger"]) == (True, "agent", "OPP-001", 1, "new_notice")
+    assert (line["model"], line["answer_by"], line["model_requests"]) == ("Scripted", "result_tool", 2)
+    assert line["read"] == list(READ_TOOLS) and line["refused"] == []
+    assert (line["decision"], line["reason_code"], line["next_action"]) == ("NOTIFY", "all_match", "checklist")
+    assert (line["input_tokens"], line["output_tokens"]) == (100, 20)
+    assert line["run_id"] == attempts[0]["run_id"] and line["elapsed_ms"] >= 0 and line["at"]
+
+
+def test_log_marks_rule_decisions_and_claude_answers(make, judge_log):
+    r = make([notice_event("A", deadline="2026년 12월 1일")], judge=DeepAgentJudge(model=Scripted()))
+    play_all(r)
+    run_one(make, "ok", kind="anthropic-chat")
+    rules, claude = judge_log()
+    assert (rules["path"], rules["reason_code"], rules["ok"]) == ("rules", "closed", True) and "model" not in rules
+    assert claude["answer_by"] == "claude_output_format"
+
+
+def test_log_keeps_failed_attempts_with_the_cause(make, judge_log):
+    r, model, j, attempts = run_one(make, "loop", max_calls=3)
+    lines = judge_log()
+    assert len(lines) == len(attempts) == 2
+    first, second = lines
+    assert first["ok"] is False and "상한(3회)" in first["error"] and "RuntimeError" in first["traceback"]
+    assert first["model_requests"] == 3 and first["run_id"] and "decision" not in first
+    assert attempts[0]["run_id"] is None  # 장부에는 실패한 시도의 run_id 가 없다. 기록 파일에만 있다
+    assert (second["retry"], second["feedback"]) == (True, [first["error"]])
+
+
+def test_log_names_refused_tool_calls(make, judge_log):
+    run_one(make, "other_notice_first")
+    (line,) = judge_log()
+    # 한 차례에 부른 도구들은 동시에 실행되므로 기록 순서는 정해져 있지 않다
+    assert sorted(x["tool"] for x in line["refused"]) == sorted(["read_notice", "get_history", "read_faq", "read_reply"])
+    assert all("OPP-001 만 읽을 수 있습니다" in x["why"] for x in line["refused"])
+    assert line["ok"] is True and line["model_requests"] == 3
+
+
+def test_log_leaves_out_notice_text_and_keys(make, judge_log, monkeypatch, tmp_path):
+    def broken(ctx, results, quote=True):
+        raise ConnectionError("요청 실패: https://example.invalid/v1?key=test-secret-value-123")
+
+    monkeypatch.setenv("GOOGLE_API_KEY", "test-secret-value-123")
+    monkeypatch.setitem(globals(), "_answer", broken)
+    run_one(make, "ok")  # 모델 쪽에서 난 오류. 오류 문장에 키가 섞여 있다
+    monkeypatch.undo()
+    monkeypatch.setenv("GLINT_LOG", str(tmp_path / "judge.log"))
+    run_one(make, "ok")
+    text = (tmp_path / "judge.log").read_text(encoding="utf-8")
+    failed, _, done = judge_log()
+    assert "key=<GOOGLE_API_KEY>" in failed["error"] and "test-secret-value-123" not in text
+    assert failed["traceback"].count("\n  File ") <= 8  # 가까운 단계만 남긴다
+    assert not {"reason", "quote", "result", "profile"} & set(done)
+    for private in ("졸업 예정자 포함", "산업공학", "지원할 수 있습니다"):
+        assert private not in text
+
+
+def test_log_can_be_turned_off(make, judge_log, monkeypatch):
+    monkeypatch.setenv("GLINT_LOG", "off")
+    run_one(make, "ok")
+    assert judge_log() == []

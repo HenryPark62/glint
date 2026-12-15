@@ -15,17 +15,39 @@ Deep Agents 는 기본으로 할 일 목록·파일·서브에이전트 도구�
   - 다섯 자료를 모두 읽은 뒤에 낸 답이 아니면 오류. 읽기와 답을 같은 차례에 내도 오류다.
   - 인용문(quote)이 빠진 근거가 있으면 오류. quote 가 있어야 서버가 원문과 글자를 대조한다.
 
+모델은 Gemini API 와 Claude API 중에서 고른다. GLINT_MODEL 값으로 정하고 키는 고른 쪽 것만 있으면 된다.
+구조화 출력 방식은 모델에 맞춰 달라진다. Gemini 는 JudgeResult 도구를 반드시 부르게 하고(tool_choice=any),
+Claude 는 최신 모델이 도구 호출 강제를 400 으로 거절하므로 Claude 의 구조화 출력(output_config.format)을 쓴다.
+
 환경 변수
-  GLINT_MODEL       모델. "google_genai:<모델 ID>" 또는 모델 ID 만 (Gemini 로 간주)
-  GOOGLE_API_KEY    Gemini 인증
+  GLINT_MODEL        모델. "gemini:<모델 ID>" 또는 "claude:<모델 ID>" (예: claude:claude-opus-5-5).
+                     모델 ID 만 적으면 claude 로 시작할 때 Claude, 그 밖에는 Gemini 로 본다
+  GOOGLE_API_KEY     Gemini 를 고를 때의 인증
+  ANTHROPIC_API_KEY  Claude 를 고를 때의 인증 (Claude Console 에서 발급)
   GLINT_MAX_CALLS   판정 1회(시도 1회)의 모델 요청 상한. 도구 결과 뒤의 요청도 센다. 기본 8
   GLINT_TIMEOUT     모델 요청 1회의 제한 시간(초). 기본 60
+  GLINT_LOG         실행 기록 파일. 기본 var/judge.log, "off" 면 남기지 않는다
+
+실행 기록
+  judge() 를 한 번 부를 때마다 GLINT_LOG 파일에 JSON 한 줄을 남긴다. 성공과 실패를 모두 적는다.
+  어느 공고를 어떤 모델로 판정했는지, 모델을 몇 번 불렀는지, 어떤 자료를 읽었고 어떤 호출이 거절됐는지,
+  토큰과 걸린 시간, 결과(판단·사유 코드) 또는 오류와 오류 위치(traceback)가 들어간다.
+  실패한 시도는 장부(attempts)에 run_id·모델·토큰이 남지 않으므로 이 파일에서 찾는다.
+  공고 원문, 프로필, 결과의 인용문과 판단 문장은 적지 않고 API 키는 가린다. 다만 오류 문장에는 모델이 낸 답의
+  일부가 들어갈 수 있다. 파일은 5MB 마다 넘기고 3개까지 둔다.
 """
 
 from __future__ import annotations
 
+import json
+import logging
 import os
+import time
+import traceback
 import uuid
+from datetime import datetime
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
 from typing import Any, Optional
 
 from ..ledger import LedgerReader
@@ -80,18 +102,95 @@ PROMPT = """너는 GLINT 공고 판정 에이전트다. 대학생·대학원생 
 - 최종 답은 JudgeResult 구조화 출력 하나다."""
 
 
+# GLINT_MODEL 의 앞부분에 쓸 수 있는 이름 → LangChain 의 제공자 이름
+PROVIDERS = {"gemini": "google_genai", "google": "google_genai", "google_genai": "google_genai",
+             "claude": "anthropic", "anthropic": "anthropic"}
+
+# Claude 는 요청마다 출력 상한을 정해야 한다. 판정 결과는 2천 토큰이 안 되지만 생각(thinking)도 여기에 들어간다.
+CLAUDE_MAX_TOKENS = 16000
+
+
+def model_spec(spec: str) -> tuple[str, str]:
+    """GLINT_MODEL 값을 (제공자, 모델 ID)로 나눈다."""
+    provider, colon, name = spec.strip().partition(":")
+    if not colon:
+        name, provider = provider, "claude" if provider.lower().startswith("claude") else "gemini"
+    if provider.lower() not in PROVIDERS or not name.strip():
+        raise RuntimeError(f"GLINT_MODEL 을 읽을 수 없습니다: {spec!r} (예: gemini:<모델 ID>, claude:<모델 ID>)")
+    return PROVIDERS[provider.lower()], name.strip()
+
+
+def is_claude(model: Any) -> bool:
+    return str(getattr(model, "_llm_type", "")).startswith("anthropic")
+
+
 def _default_model():
     spec = os.environ.get("GLINT_MODEL", "").strip()
     if not spec:
-        raise RuntimeError("GLINT_MODEL 환경 변수에 모델을 지정해야 합니다 (예: google_genai:<모델 ID>)")
+        raise RuntimeError("GLINT_MODEL 환경 변수에 모델을 지정해야 합니다 (예: gemini:<모델 ID>, claude:<모델 ID>)")
+    provider, name = model_spec(spec)
     from langchain.chat_models import init_chat_model
 
     # 재시도는 서버가 근거 검증과 함께 센다. SDK 안에서 몰래 다시 부르지 않게 0 으로 둔다.
-    return init_chat_model(
-        spec if ":" in spec else f"google_genai:{spec}",
-        max_retries=0,
-        timeout=float(os.environ.get("GLINT_TIMEOUT", "60")),
-    )
+    settings: dict[str, Any] = {"max_retries": 0, "timeout": float(os.environ.get("GLINT_TIMEOUT", "60"))}
+    if provider == "anthropic":
+        settings["max_tokens"] = CLAUDE_MAX_TOKENS
+    return init_chat_model(f"{provider}:{name}", **settings)
+
+
+# --- 실행 기록 --------------------------------------------------------------------
+
+log = logging.getLogger("glint.judge")
+log.setLevel(logging.INFO)
+log.propagate = False  # 한 줄이 JSON 하나인 파일이라 다른 로그와 섞지 않는다
+DEFAULT_LOG = Path(__file__).resolve().parents[2] / "var" / "judge.log"
+SECRET_ENV = ("GOOGLE_API_KEY", "ANTHROPIC_API_KEY", "LANGSMITH_API_KEY")
+
+
+def setup_log() -> Optional[Path]:
+    """GLINT_LOG 가 가리키는 파일에 기록하도록 맞춘다. 기록하지 않으면 None."""
+    spec = os.environ.get("GLINT_LOG", "").strip()
+    path = None if spec.lower() == "off" else Path(spec) if spec else DEFAULT_LOG
+    current = next((h for h in log.handlers if isinstance(h, RotatingFileHandler)), None)
+    if current and path and Path(current.baseFilename) == path.resolve():
+        return path
+    if current:
+        log.removeHandler(current)
+        current.close()
+    if path is None:
+        return None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handler = RotatingFileHandler(path, maxBytes=5_000_000, backupCount=3, encoding="utf-8")
+    except OSError:
+        return None  # 기록 파일을 못 만들어도 판정은 계속한다
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    log.addHandler(handler)
+    return path
+
+
+def scrub(text: str) -> str:
+    """오류 문장에 API 키가 섞여 나오면 가린다."""
+    for name in SECRET_ENV:
+        secret = os.environ.get(name, "")
+        if len(secret) >= 8:
+            text = text.replace(secret, f"<{name}>")
+    return text
+
+
+def write_log(note: dict, started: float, run: Optional[JudgeRun] = None, error: Optional[BaseException] = None) -> None:
+    note["elapsed_ms"] = int((time.perf_counter() - started) * 1000)
+    note["ok"] = error is None
+    if run is not None:
+        result = run.result
+        note.update(decision=result.decision.value, reason_code=result.reason_code,
+                    evidence=len(result.evidence), next_action=result.next_action.type)
+    if error is not None:
+        note["error"] = scrub(f"{type(error).__name__}: {error}")
+        # 라이브러리 안쪽 호출이 수십 단계라 오류가 난 곳에서 가까운 8단계만 남긴다
+        note["traceback"] = scrub("".join(traceback.format_exception(type(error), error, error.__traceback__, limit=-8)))
+    line = json.dumps({"at": datetime.now().astimezone().isoformat(timespec="seconds"), **note}, ensure_ascii=False, default=str)
+    log.log(logging.INFO if error is None else logging.WARNING, line)
 
 
 def task_message(ctx: JudgeContext, feedback: list[str]) -> str:
@@ -126,25 +225,44 @@ class DeepAgentJudge:
     def __init__(self, model: Any = None, max_calls: Optional[int] = None):
         self._model = model
         self.max_calls = max_calls or int(os.environ.get("GLINT_MAX_CALLS", "8"))
+        setup_log()
 
     def judge(self, ctx: JudgeContext, reader: LedgerReader, feedback: list[str]) -> JudgeRun:
+        started = time.perf_counter()
+        # 실행 기록 한 줄에 들어갈 내용. 진행하면서 채우므로 중간에 실패해도 그때까지의 값이 남는다.
+        note: dict[str, Any] = {
+            "opp_id": ctx.opp_id, "version": ctx.version, "profile_version": ctx.profile_version,
+            "trigger": str(getattr(ctx.trigger, "value", ctx.trigger)), "retry": bool(feedback), "feedback": [scrub(f) for f in feedback],
+        }
+        try:
+            run = self._judge(ctx, reader, feedback, note)
+        except Exception as e:
+            write_log(note, started, error=e)
+            raise
+        write_log(note, started, run=run)
+        return run
+
+    def _judge(self, ctx: JudgeContext, reader: LedgerReader, feedback: list[str], note: dict) -> JudgeRun:
         # 재시도(feedback 있음)에서는 규칙을 건너뛴다. 규칙 결과가 근거 검증에서 떨어졌다면 같은 결과를
         # 다시 내도 떨어지므로 에이전트가 근거 문장을 직접 찾게 한다.
         if not feedback:
             ruled = RuleStubJudge().judge(ctx, reader, feedback).result
             if ruled.reason_code in RULE_CODES:
+                note["path"] = "rules"
                 return JudgeRun(result=ruled, model="rules")
-        return self._ask_agent(ctx, reader, feedback)
+        note["path"] = "agent"
+        return self._ask_agent(ctx, reader, feedback, note)
 
-    def _ask_agent(self, ctx: JudgeContext, reader: LedgerReader, feedback: list[str]) -> JudgeRun:
+    def _ask_agent(self, ctx: JudgeContext, reader: LedgerReader, feedback: list[str], note: dict) -> JudgeRun:
         from deepagents import create_deep_agent
         from langchain.agents.middleware import wrap_model_call, wrap_tool_call
-        from langchain.agents.structured_output import ToolStrategy
+        from langchain.agents.structured_output import ProviderStrategy, ToolStrategy
         from langchain_core.messages import AIMessage, ToolMessage
 
         calls = 0
         read: set[str] = set()  # 범위 안에서 끝까지 실행된 읽기 도구
         read_before_answer: set[str] = set()  # 마지막 모델 요청을 보낼 때까지 끝난 읽기
+        note.update(model_requests=0, read=[], refused=[], input_tokens=0, output_tokens=0)
 
         @wrap_model_call
         def only_read_tools(request, handler):
@@ -152,32 +270,48 @@ class DeepAgentJudge:
             if calls >= self.max_calls:
                 raise RuntimeError(f"모델 요청 상한({self.max_calls}회)에 도달했습니다")
             calls += 1
+            note["model_requests"] = calls
             read_before_answer = set(read)
             tools = [t for t in request.tools if getattr(t, "name", None) in READ_TOOLS]
-            return handler(request.override(tools=tools))
+            response = handler(request.override(tools=tools))
+            for message in getattr(response, "result", None) or []:  # 실패한 시도의 토큰도 기록에 남긴다
+                usage = getattr(message, "usage_metadata", None) or {}
+                note["input_tokens"] += usage.get("input_tokens", 0)
+                note["output_tokens"] += usage.get("output_tokens", 0)
+            return response
 
         @wrap_tool_call
         def only_this_notice(request, handler):
             call = request.tool_call
             problem = scope_problem(ctx, call["name"], call.get("args") or {})
             if problem:
+                note["refused"].append({"tool": call["name"], "why": problem})
                 return ToolMessage(content=problem, name=call["name"], tool_call_id=call["id"], status="error")
             result = handler(request)
             if getattr(result, "status", None) != "error":
                 read.add(call["name"])
+                note["read"] = [t for t in READ_TOOLS if t in read]
+            else:
+                note["refused"].append({"tool": call["name"], "why": "도구 실행 오류"})
             return result
 
         if self._model is None:
             self._model = _default_model()  # 클라이언트 생성에 0.2초쯤 걸려 한 번만 만든다
+        # 구조화 출력 방식은 라이브러리가 모델 이름을 보고 고르게 두지 않고 여기서 정한다.
+        # Claude: 자체 구조화 출력. 도구 호출을 강제하면 Opus 5.5·Sonnet 5.5 가 400 을 낸다.
+        # 그 밖(Gemini): JudgeResult 도구를 반드시 부르게 하는 방식.
+        answer = ProviderStrategy(JudgeResult) if is_claude(self._model) else ToolStrategy(JudgeResult)
         agent = create_deep_agent(  # 그래프 생성은 20ms 남짓이라 판정마다 새로 만든다
             model=self._model,
             tools=reader.tools(),
             system_prompt=PROMPT,
             middleware=[only_read_tools, only_this_notice],
-            # 모델 이름에 따라 방식이 바뀌지 않도록 구조화 출력을 도구 호출 방식으로 고정한다.
-            response_format=ToolStrategy(JudgeResult),
+            response_format=answer,
         )
         run_id = uuid.uuid4()
+        model_name = getattr(self._model, "model", None) or os.environ.get("GLINT_MODEL") or type(self._model).__name__
+        note.update(run_id=str(run_id), model=model_name, max_calls=self.max_calls,
+                    answer_by="claude_output_format" if is_claude(self._model) else "result_tool")
         out = agent.invoke(
             {"messages": [{"role": "user", "content": task_message(ctx, feedback)}]},
             config={"run_id": run_id, "recursion_limit": 4 * self.max_calls + 10,
@@ -202,7 +336,7 @@ class DeepAgentJudge:
         return JudgeRun(
             result=result,
             run_id=str(run_id),
-            model=getattr(self._model, "model", None) or os.environ.get("GLINT_MODEL") or type(self._model).__name__,
+            model=model_name,
             input_tokens=sum(u.get("input_tokens", 0) for u in usage) if usage else None,
             output_tokens=sum(u.get("output_tokens", 0) for u in usage) if usage else None,
         )
