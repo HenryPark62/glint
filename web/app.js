@@ -546,10 +546,70 @@ function profileResult(moved) {
     el("div", { class: "row" }, button("벽으로 돌아가기", () => $("sheet").close(), "solid")));
 }
 
+// --- 휴대폰 아래 탭 -----------------------------------------------------------------
+// 640px 이하에서만 보인다(style.css). 앞의 셋은 그 칸으로 옮겨 가고, 지금 보고 있는 칸의 탭을 표시한다.
+
+function tabs() {
+  const nav = $("tabs");
+  const links = [...nav.querySelectorAll("a[data-tab]")];
+  const mark = (key) => links.forEach((a) => (a.dataset.tab === key ? a.setAttribute("aria-current", "true") : a.removeAttribute("aria-current")));
+  const motion = () => (matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
+  const go = {
+    wall: () => scrollTo({ top: 0, behavior: motion() }),
+    shelf: () => $("shelf").scrollIntoView({ block: "start", behavior: motion() }),
+    agent: () => $("agent").scrollIntoView({ block: "start", behavior: motion() }),
+  };
+
+  // 화면 위에서 15% 되는 곳의 가는 띠에 걸린 칸이 지금 보는 칸이다. 맨 아래까지 내리면 마지막 칸인 Agent 를 표시한다
+  const zones = [[document.querySelector(".top"), "wall"], [$("wall"), "wall"], [$("closed"), "wall"], [$("shelf"), "shelf"], [$("agent"), "agent"]];
+  const seen = new Set();
+  let end = false;
+  let pinned = null; // 탭을 눌러 옮겨 가는 동안은 누른 탭을 그대로 둔다. 손가락이나 휠로 직접 움직이면 풀린다
+  const update = () => {
+    const key = pinned || (end && scrollY > 0 ? "agent" : zones.findLast(([z]) => seen.has(z))?.[1]);
+    if (key) mark(key);
+  };
+  const band = new IntersectionObserver((list) => {
+    for (const e of list) e.isIntersecting ? seen.add(e.target) : seen.delete(e.target);
+    update();
+  }, { rootMargin: "-15% 0px -84% 0px" });
+  zones.forEach(([z]) => band.observe(z));
+
+  // 아래 막대 두 개(시연 조작과 탭)의 높이. 안내를 그 위에 띄우고, 맨 아래까지 내렸는지 볼 때 쓴다
+  let bottom = null;
+  const dock = new ResizeObserver(() => {
+    const h = $("bar").offsetHeight + nav.offsetHeight;
+    document.documentElement.style.setProperty("--dock", `${h}px`);
+    bottom?.disconnect();
+    bottom = new IntersectionObserver(([e]) => { end = e.isIntersecting; update(); }, { rootMargin: `0px 0px ${8 - h}px 0px`, threshold: 1 });
+    bottom.observe($("composer"));
+  });
+  dock.observe($("bar"));
+  dock.observe(nav);
+
+  for (const a of links) {
+    a.addEventListener("click", (e) => {
+      e.preventDefault();
+      pinned = a.dataset.tab;
+      update();
+      go[pinned]();
+    });
+  }
+  for (const type of ["touchmove", "wheel", "keydown"]) addEventListener(type, () => { if (pinned) { pinned = null; update(); } }, { passive: true });
+  nav.querySelector("[data-tab=profile]").onclick = () => $("open-profile").click();
+  addEventListener("touchstart", () => {}, { passive: true }); // 아이폰 사파리는 이것이 있어야 :active 모습을 보여 준다
+}
+tabs();
+
 // --- 시작 ------------------------------------------------------------------------
 
 $("open-profile").onclick = () => S && profile();
-$("sheet").addEventListener("click", (e) => e.target === $("sheet") && $("sheet").close());
+// 창 바깥의 어두운 바탕을 눌렀을 때만 닫는다. 휴대폰에서 화면을 꽉 채운 창의 빈 곳을 눌러서는 닫히지 않게
+$("sheet").addEventListener("click", (e) => {
+  const r = $("sheet").getBoundingClientRect();
+  const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+  if (e.target === $("sheet") && !inside) $("sheet").close();
+});
 $("sheet").addEventListener("close", () => document.body.append($("toast")));
 
 request("/api/state").then(
