@@ -146,7 +146,8 @@ function actions(c, opened = false) {
     return { main: !opened && ["원문과 근거", open] };
   }
   return {
-    main: opened ? c.url && ["신청 페이지 열기", c.url] : [c.confirmed ? "준비 목록 보기" : "상세 보기", open],
+    main: opened ? (c.url ? ["신청 페이지 열기", c.url] : ["신청 안내", () => applyGuide(c)])
+      : [c.confirmed ? "준비 목록 보기" : "상세 보기", open],
     rest: [
       ["이번 활동 제외", run({ action: "exclude" }, "이번 활동만 제외했습니다. 같은 유형의 다른 공고는 계속 알려 드립니다.")],
       c.category && ["이 유형 추천 끄기", run({ action: "block" }, `${c.category} 추천을 껐습니다. 내 프로필에서 다시 켤 수 있습니다.`)],
@@ -259,8 +260,10 @@ function grouped(feed) {
 }
 
 async function openNotice(f) {
-  const silent = S.silent.find((s) => s.opp_id === f.opp_id && s.title === f.title);
   const c = S.cards.find((x) => x.opp_id === f.opp_id);
+  // 정정으로 제목이 바뀐 공고는 같은 제목의 기록이 없다. 벽에도 없으면 그 공고의 가장 최근 침묵 기록을 연다
+  const same = S.silent.filter((s) => s.opp_id === f.opp_id);
+  const silent = same.find((s) => s.title === f.title) || (!c && same[0]);
   return c && f.code !== "SILENT" ? detail(c) : silent ? silentDetail(silent) : c && detail(c);
 }
 
@@ -324,11 +327,12 @@ function render() {
 
 function sheet(kind, ...content) {
   const d = $("sheet");
+  const kept = d.contains($("toast")) && $("toast"); // 창 안으로 옮겨 둔 안내는 내용을 바꿔도 지우지 않는다
   d.className = kind;
   d.removeAttribute("style");
   d.replaceChildren(
     el("button", { type: "button", class: "close", onclick: () => d.close() }, "닫기"),
-    ...content.flat().filter(Boolean));
+    ...[...content.flat(), kept].filter(Boolean));
   if (!d.open) d.showModal();
   d.scrollTop = 0;
   return d;
@@ -406,6 +410,39 @@ async function silentDetail(s) {
   } catch {
     say("공고를 불러오지 못했습니다. 잠시 뒤 다시 눌러 주세요.", true);
   }
+}
+
+/** 신청 페이지 주소가 없는 공고의 신청 안내. 시연 예제는 지어낸 공고라 신청 페이지가 없다고 밝히고 실제 공고로 이끈다.
+ *  붙여 넣은 글과 PDF 는 원문에서 신청 방법이 적힌 줄을 모아 보여 준다. */
+function applyGuide(c) {
+  const from = { 수신함: "붙여 넣은 공고라", "PDF 파일": "PDF로 올린 공고라" }[c.source];
+  const demo = !from && S.dataset === "sample";
+  const real = demo && Object.keys(S.datasets).find((k) => k !== S.dataset);
+  const how = demo ? [] : c.original.map((s) => s.text).join("").split("\n").map((l) => l.trim())
+    .filter((l) => /(신청|지원|접수|참가) ?(방법|처|하기)|신청 ?:|문의|홈페이지|누리집|https?:\/\//.test(l));
+  const todo = c.checklist.filter((i) => !how.includes(i.quote)); // 위에서 보여 준 줄은 준비 목록에서 뺀다
+  const lead = demo ? "시연을 위해 만든 가상의 공고라 신청 페이지가 없습니다. 실제 공고에서는 같은 자리에서 주최 측 신청 페이지가 열립니다."
+    : from ? `${from} 신청 페이지로 바로 가는 버튼이 없습니다. 신청 방법은 원문에서 확인해 주세요.`
+    : "공고에 신청 페이지 주소가 없습니다. 신청 방법은 원문에서 확인해 주세요.";
+  // 아래 바의 「실제 공고로 보기」와 같은 동작이다
+  const swap = async () => {
+    const note = real === "field" && S.judge === "stub" ? " 판단은 아직 임시 키워드 규칙이 합니다." : "";
+    if (await act({ action: "dataset", dataset: real }, `${S.datasets[real]}로 바꿨습니다.${note}`)) $("sheet").close();
+  };
+  // 상세 화면으로 돌아간다. 붙여 넣은 글이면 원문이 보이는 곳까지 내려 준다
+  const back = () => {
+    detail(c);
+    if (!demo) $("sheet").querySelector(".hint")?.closest("section").scrollIntoView({ block: "start" });
+  };
+  const list = (title, items) => el("fieldset", {}, el("legend", {}, title), el("ul", { class: "todo" }, items));
+  sheet("form",
+    el("h2", { id: "sheet-title" }, "신청 안내"),
+    el("p", {}, c.days_left !== null && c.days_left < 0 ? `마감일이 지난 공고입니다. ${lead}` : lead),
+    how.length > 0 && list("원문에 적힌 신청 방법", how.map((l) => el("li", {}, l))),
+    todo.length > 0 && list("준비 목록", todo.map((i) => el("li", {}, el("b", {}, readable(i.label)), el("span", {}, i.quote)))),
+    el("div", { class: "row" },
+      real && button(`${S.datasets[real]}로 보기`, swap, "solid"),
+      button(demo ? "공고로 돌아가기" : "원문 보기", back, real ? "plain" : "solid")));
 }
 
 // --- 메일 초안 --------------------------------------------------------------------
