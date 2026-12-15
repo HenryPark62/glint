@@ -550,6 +550,12 @@ function profile() {
   // 부르는 이름은 판정 프로필과 따로 저장한다(web.py 의 DEFAULT_NICKNAME, 아래 remember). 계정이 생기면 계정의 닉네임이 된다
   const nickname = el("input", { type: "text", maxlength: String(NICK_MAX), autocomplete: "nickname", placeholder: "예: 란신", "aria-describedby": "pf-nickname-hint" });
   nickname.value = S.nickname;
+  // 선택 입력. 비워 두면 나이·거주지·소속 대학 요건이 있는 공고는 자격 확인 필요(보류)로 남는다
+  const age = el("input", { type: "number", min: "1", max: "120", inputmode: "numeric", placeholder: "비워 둬도 돼요" });
+  age.value = p.age ?? "";
+  const residence = select([null, ...new Set([...REGIONS.filter((r) => r !== "온라인"), "해외", ...(p.residence ? [p.residence] : [])])], p.residence ?? null, (v) => v ?? "선택 안 함");
+  const school = el("input", { type: "text", maxlength: "60", placeholder: "비워 둬도 돼요" });
+  school.value = p.school ?? "";
   const periods = el("div", { class: "periods" });
   const addPeriod = (x = {}) => {
     const row = el("div", {},
@@ -575,6 +581,9 @@ function profile() {
         status: status.value,
         expected_graduation: grad.value || null,
         major: major.value.trim(),
+        age: age.value ? Number(age.value) : null,
+        residence: residence.value || null,
+        school: school.value.trim() || null,
         interests: checked("interests"),
         regions: checked("regions"),
         blocked_types: checked("blocked"),
@@ -600,7 +609,10 @@ function profile() {
       el("div", {}, field("pf-degree", "학위 과정", degree)),
       el("div", {}, field("pf-status", "학적 상태", status)),
       el("div", {}, field("pf-grad", "졸업 예정 시기", grad)),
-      el("div", {}, field("pf-major", "전공", major))),
+      el("div", {}, field("pf-major", "전공", major)),
+      el("div", {}, field("pf-age", "만 나이 (선택)", age)),
+      el("div", {}, field("pf-residence", "거주 지역 (선택)", residence)),
+      el("div", {}, field("pf-school", "소속 대학 (선택)", school))),
     el("fieldset", {}, el("legend", {}, "관심 활동 유형"), picks("interests", CATEGORIES, p.interests)),
     el("fieldset", {}, el("legend", {}, "갈 수 있는 지역 (고르지 않으면 제한 없음)"), picks("regions", REGIONS, p.regions)),
     el("fieldset", {}, el("legend", {}, "추천을 끈 유형"), picks("blocked", CATEGORIES, p.blocked_types)),

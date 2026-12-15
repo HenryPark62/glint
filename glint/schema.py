@@ -79,6 +79,15 @@ class Profile(Strict):
     unavailable_periods: list[Period] = []
     regions: list[str] = Field([], description="비어 있으면 지역 제한 없음. '온라인' 포함 가능")
     blocked_types: list[str] = []
+    # 아래 셋은 선택 입력이다. 비어 있으면 판정기는 그 조건을 충족했다고 보지 않고 사용자에게 묻는다.
+    age: Optional[int] = Field(None, ge=1, le=120, description="만 나이. 모르면 None")
+    residence: Optional[str] = Field(None, max_length=20, description="거주 지역(예: 서울). 국내에 살지 않으면 '해외'. 모르면 None")
+    school: Optional[str] = Field(None, max_length=60, description="소속 대학 이름. 모르면 None")
+
+    @field_validator("residence", "school")
+    @classmethod
+    def _blank_is_unknown(cls, v: Optional[str]) -> Optional[str]:
+        return (v or "").strip() or None
 
     @field_validator("expected_graduation")
     @classmethod

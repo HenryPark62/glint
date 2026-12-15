@@ -1,7 +1,7 @@
 {
   "name": "Glimy",
   "short_name": "Glimy",
-  "description": "쏟아지는 공모전·해커톤 공고를 대신 읽고, 내가 지원할 수 있는 것만 보여 주는 개인 Agent",
+  "description": "넘치는 공고 속, 내 기회만 반짝. 공모전·해커톤 공고를 대신 읽고 지원할 수 있는 것만 골라 주는 Glimy",
   "lang": "ko",
   "dir": "ltr",
   "id": "/",

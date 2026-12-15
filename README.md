@@ -2,7 +2,7 @@
 
 <h1>Glimy ✦</h1>
 
-수많은 공고 속, 나만의 기회가 반짝.<br>
+넘치는 공고 속, 내 기회만 반짝. ✦<br>
 <sub>Your opportunities, in a new light.</sub>
 
 <br>

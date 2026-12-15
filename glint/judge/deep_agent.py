@@ -3,7 +3,8 @@
 한 번의 judge() 호출은 두 단계다.
 
 1. 규칙 검사(모델 호출 없음): 마감 경과·관심 유형·참여 불가 기간·지역은 임시 규칙 판정기와 같은 코드로
-   먼저 거른다. 여기서 끝나면 모델을 부르지 않는다.
+   먼저 거른다. 여기서 끝나면 모델을 부르지 않는다. 참여 불가 기간은 활동 기간 전체가 그 안에 들 때만 여기서
+   거르고, 일부만 겹치면 에이전트에게 넘긴다.
 2. 판정 에이전트: create_deep_agent 로 만든 에이전트가 읽기 도구 다섯 개로 원문·프로필·이력·FAQ·회신을
    읽고 JudgeResult 를 구조화 출력으로 낸다. 근거 검증·재시도·기록은 서버(pipeline/verify)가 맡는다.
 
@@ -83,10 +84,25 @@ PROMPT = """너는 GLINT 공고 판정 에이전트다. 대학생·대학원생 
 - 명시적으로 배제되면 SILENT: 학적·학위 제한은 ineligible, 전공 제한은 major_mismatch.
 - 모든 조건이 확인되면 NOTIFY, reason_code 는 all_match.
 - 졸업 예정 시기처럼 사용자만 아는 값이 비어 있어 판단할 수 없으면 HOLD, profile_incomplete.
+
+## 프로필로 확인할 수 없는 조건
+- 확인에 쓸 수 있는 것은 get_profile 이 돌려준 값뿐이다. 거기에 없는 항목이나 비어 있는 항목은 짐작하지 않는다. 학적이나 전공에서 나이·거주지·소속 대학을 미루어 판단하지 않는다.
+- 나이(age, 만 나이), 거주지(residence, 지역 이름이며 "해외"면 국내 거주가 아니다), 소속 대학(school): get_profile 결과에 그 값이 있으면 공고의 요건과 비교해 결론을 낸다. 충족하면 다른 조건에 따라 판단하고, 충족하지 못하면 SILENT ineligible 이다. 값이 없거나 비어 있으면 HOLD, profile_incomplete, next_action 은 ask_user 이고 question 에 그 값을 묻는다. 예: 「만 14세 이상」, 「만 39세 이하」, 「광주 지역 거주자」, 「국내 거주」, 「○○대학교 재학생」, 「부산지역 대학 재학생」, 「국내 대학 소속」.
+- 창업 여부와 업력처럼 프로필에 항목이 없는 필수 자격(「7년 미만 창업 기업」)도 충족했다고 간주하지 않는다. HOLD, profile_incomplete, ask_user 다.
+- 「누구나」, 「제한 없음」, 「국민 누구나」, 「전국 대학생」처럼 대상을 좁히지 않는 문구는 확인할 조건이 아니다.
+- 가능 지역(regions)은 활동 장소와만 비교한다. 거주지나 소속 대학 소재지 요건을 가능 지역으로 판단하지 않으며, 그런 요건 때문에 SILENT region_mismatch 를 내지 않는다.
+- 팀 구성: 지원할 때 팀이 있어야 하면(「3~4명으로 구성된 팀이 신청」) HOLD 다. 개인도 지원할 수 있거나 나중에 팀을 꾸려도 되면 다른 조건에 따라 판단하고, NOTIFY 일 때 팀 관련 문장을 준비 목록에 넣는다.
+- 선착순: 공고에 선착순 마감이 적혀 있고 자리가 남았는지 알 수 없으면 HOLD 다. reason 에 접수 가능 여부를 먼저 확인하라고 적는다.
+- 확인할 조건이 여러 개면 question 에는 결론을 가장 크게 가르는 한 가지를 묻고, 나머지는 reason 에 함께 적는다.
+- 확인할 수 없는 조건과 별개로 명시적으로 배제되는 조건이 있으면 SILENT 가 우선이다.
+
+## 일정과 마감
+- 활동 기간의 일부만 참여 불가 기간과 겹치면 HOLD, schedule_conflict, ask_user 다. 겹치는 날짜를 reason 에 적고 활동 기간 문장을 근거로 넣는다. 공고가 겹치는 날의 참석을 필수라고 밝혔을 때만 SILENT schedule_conflict 다.
+- 마감일이 now 와 같은 날이다: 공고에 마감 시각이 있으면 now 의 시각과 비교해 지났으면 SILENT closed 다. 마감 시각이 없으면 HOLD, other, ask_user 이고 reason 을 「오늘 마감 · 마감 시간 확인 필요」로 시작하며 마감 문장을 근거로 넣는다.
 - 공고에 지원 자격이 아예 없으면 HOLD, eligibility_not_stated.
 - FAQ 나 주최 측 회신이 모호함을 해소하면 그에 따라 결론을 내고 그 문장을 근거로 넣는다. 회신으로 결론이 바뀌면 회신 문장(source_type=organizer_reply)을 반드시 근거에 넣는다.
 - get_history 에 사용자가 문의를 보내지 않기로 한 기록이 있어도 자격을 미달로 보지 않는다. 모호하면 여전히 HOLD 다.
-- 자격과 무관하게 넘길 공고도 있다. 마감이 now 보다 이르면 SILENT closed, 관심 유형(interests)에 없는 유형이면 SILENT interest_mismatch, 활동 기간이 참여 불가 기간(unavailable_periods)과 겹치면 SILENT schedule_conflict, 활동 장소가 가능 지역(regions) 밖이면 SILENT region_mismatch.
+- 자격과 무관하게 넘길 공고도 있다. 마감이 now 보다 이르면 SILENT closed, 관심 유형(interests)에 없는 유형이면 SILENT interest_mismatch, 활동 기간 전체가 참여 불가 기간(unavailable_periods) 안에 들면 SILENT schedule_conflict, 활동 장소가 가능 지역(regions) 밖이면 SILENT region_mismatch.
 
 ## 근거(evidence)
 - 도구가 돌려준 span_id 만 쓴다. 지어내지 않는다.
@@ -99,7 +115,7 @@ PROMPT = """너는 GLINT 공고 판정 에이전트다. 대학생·대학원생 
 
 ## 다음 행동(next_action)
 - NOTIFY: type="checklist". 마감·제출 서류·활동 일정처럼 사용자가 준비할 일을 항목마다 원문 근거와 함께 넣는다. 지원서나 지원 동기는 대신 쓰지 않는다.
-- HOLD + 사용자가 답할 수 있는 값이 비었을 때: type="ask_user", question 에 질문 한 가지.
+- HOLD + 사용자가 답할 수 있을 때(프로필의 빈 값, 나이·거주지·소속 대학·팀·일정처럼 본인만 아는 것, 본인이 공고 페이지에서 확인할 것): type="ask_user", question 에 질문 한 가지.
 - HOLD + 주최 측만 답할 수 있을 때: type="inquiry", draft 에 subject 와 body. 본문에는 공고의 해당 문구와 사용자의 학위 과정·학적·졸업 예정 시기를 넣고 질문은 하나만 한다. 메일은 사용자가 승인해야 나가므로 보냈다고 쓰지 않는다.
 - SILENT: type="none".
 
@@ -152,6 +168,16 @@ log.setLevel(logging.INFO)
 log.propagate = False  # 한 줄이 JSON 하나인 파일이라 다른 로그와 섞지 않는다
 DEFAULT_LOG = Path(__file__).resolve().parents[2] / "var" / "judge.log"
 SECRET_ENV = ("GOOGLE_API_KEY", "ANTHROPIC_API_KEY", "LANGSMITH_API_KEY")
+
+
+def _known_notice(record: logging.LogRecord) -> bool:
+    """Gemini 연결 라이브러리가 판정마다 내는 안내 한 가지만 거른다. 다른 경고는 그대로 보인다."""
+    return "Key 'additionalProperties' is not supported in schema" not in record.getMessage()
+
+
+# JudgeResult 는 정해진 항목만 받는다(extra="forbid"). Gemini 의 도구 형식에는 그 표시가 없어 라이브러리가 빼고 보내며,
+# 그때마다 경고를 낸다. 답은 받은 뒤 JudgeResult 로 다시 검사하므로 판정에는 영향이 없다.
+logging.getLogger("langchain_google_genai._function_utils").addFilter(_known_notice)
 
 
 def setup_log() -> Optional[Path]:
@@ -247,6 +273,18 @@ def scope_problem(ctx: JudgeContext, name: str, args: dict) -> Optional[str]:
     return None
 
 
+def partly_busy(ctx: JudgeContext, reader: LedgerReader) -> bool:
+    """활동 기간이 어느 참여 불가 기간에도 통째로 들어가지 않는가.
+
+    규칙은 하루만 겹쳐도 침묵한다. 긴 활동의 일부만 겹칠 때는 침묵하지 않고 에이전트가 판단하게 넘긴다.
+    """
+    period = reader.read_notice(ctx.opp_id, ctx.version).get("activity_period")
+    if not period:
+        return False
+    busy = reader.get_profile().get("unavailable_periods", [])
+    return not any(b["start"] <= period["start"] and period["end"] <= b["end"] for b in busy)
+
+
 class DeepAgentJudge:
     name = "deep_agent"
 
@@ -279,7 +317,7 @@ class DeepAgentJudge:
         steps: list[dict] = note["steps"]
         if not feedback:
             ruled = RuleStubJudge().judge(ctx, reader, feedback).result
-            if ruled.reason_code in RULE_CODES:
+            if ruled.reason_code in RULE_CODES and not (ruled.reason_code == "schedule_conflict" and partly_busy(ctx, reader)):
                 note["path"] = "rules"
                 steps.append({"type": "rules", "result": ruled.reason_code})
                 return JudgeRun(result=ruled, model="rules", steps=steps)

@@ -22,7 +22,7 @@ from glint.judge.deep_agent import (  # noqa: E402
 )
 from glint.judge.stub import RuleStubJudge  # noqa: E402
 from glint.scenarios import run_scenarios  # noqa: E402
-from glint.schema import JudgeContext, Profile  # noqa: E402
+from glint.schema import JudgeContext, Period, Profile  # noqa: E402
 
 from test_glint import judgment, make, notice_event, play_all  # noqa: E402,F401
 
@@ -249,6 +249,21 @@ def test_rules_finish_without_calling_the_model(make):
     assert judgment(r, "A")["reason_code"] == "closed"
     assert model.requests == 0
     assert r.db.one("SELECT model FROM attempts WHERE event_id='A'")["model"] == "rules"
+
+
+@pytest.mark.parametrize("busy, by_rules", [
+    ({"start": "2027-01-08", "end": "2027-01-11"}, True),   # 활동 기간(1/9~10) 전체가 참여 불가 기간 안
+    ({"start": "2027-01-10", "end": "2027-01-20"}, False),  # 하루만 겹친다. 침묵하지 않고 에이전트가 본다
+])
+def test_schedule_rule_only_decides_when_the_whole_activity_is_blocked(make, busy, by_rules):
+    model = Scripted()
+    r = make([notice_event("A")], judge=DeepAgentJudge(model=model), unavailable_periods=[Period(**busy)])
+    play_all(r)
+    a = r.db.one("SELECT model, steps FROM attempts WHERE event_id='A'")
+    if by_rules:
+        assert (judgment(r, "A")["reason_code"], a["model"], model.requests) == ("schedule_conflict", "rules", 0)
+    else:
+        assert a["model"] == "Scripted" and a["steps"][0] == {"type": "rules", "result": "pass"} and model.requests == 2
 
 
 def test_rule_result_without_evidence_goes_to_the_agent_on_retry(make):
