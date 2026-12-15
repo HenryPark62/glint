@@ -56,6 +56,8 @@ def test_demo_story(visitor):
     assert not s["replay"]["can_step"]
     assert len(s["week"]) == 12
     assert card(s, "AI 해커톤")["changes"]["deadline"]
+    todo = [x["label"] for x in card(s, "AI 해커톤")["checklist"]]
+    assert len(todo) == len(set(todo)) and {"제출 서류 준비하기", "신청 방법 확인하기"} <= set(todo)
 
 
 def test_reply_waits_for_approval(visitor):

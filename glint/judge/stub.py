@@ -27,6 +27,7 @@ from ..schema import (
 from . import JudgeRun
 
 _SUBMISSION = re.compile(r"제출|서류|신청서|지원서|신청\s*방법|접수\s*방법")
+_HOW_TO_APPLY = re.compile(r"(신청|접수|지원)\s*방법")
 
 
 class RuleStubJudge:
@@ -110,7 +111,15 @@ class RuleStubJudge:
         items = []
         if deadline and deadline_ev:
             items.append(ChecklistItem(label=f"{deadline} 마감 전에 신청하기", evidence=deadline_ev[0]))
-        items += [ChecklistItem(label="제출 서류 준비하기", evidence=e) for e in find(_SUBMISSION, "submission")]
+        # 원문의 「제출 서류」 줄과 「신청 방법」 줄은 할 일이 다르다. 같은 이름의 할 일은 한 번만 넣는다
+        labels = set()
+        for s in spans:
+            if not _SUBMISSION.search(s["text"]):
+                continue
+            label = "신청 방법 확인하기" if _HOW_TO_APPLY.search(s["text"]) else "제출 서류 준비하기"
+            if label not in labels:
+                labels.add(label)
+                items.append(ChecklistItem(label=label, evidence=ev(s, "submission")))
         items += [ChecklistItem(label="활동 일정 비워 두기", evidence=e) for e in period_ev]
         return JudgeResult(
             decision=Decision.NOTIFY,
