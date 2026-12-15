@@ -64,7 +64,6 @@ button { border: 0; background: none; cursor: pointer; text-align: start; }
 /* 위쪽 */
 .top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; padding: 24px var(--side) 18px; }
 .brand { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
-.brand img { width: 40px; height: 40px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
 .top h1 { flex: 1 1 280px; font-size: 17px; font-weight: 500; }
 .top .outline { min-height: 44px; }
 
