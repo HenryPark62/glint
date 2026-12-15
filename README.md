@@ -13,7 +13,7 @@
 
 **https://glint-8l41.onrender.com**
 
-[Team](#team) &nbsp;·&nbsp; [화면](#화면) &nbsp;·&nbsp; [써 보기](#써-보기) &nbsp;·&nbsp; [작동 방식](#공고-하나가-처리되는-과정) &nbsp;·&nbsp; [서비스 파이프라인](#서비스-파이프라인) &nbsp;·&nbsp; [실행하기](#내-컴퓨터에서-실행하기)
+[Team](#team) &nbsp;·&nbsp; [화면](#화면) &nbsp;·&nbsp; [디자인 후보](#디자인-후보) &nbsp;·&nbsp; [써 보기](#써-보기) &nbsp;·&nbsp; [작동 방식](#공고-하나가-처리되는-과정) &nbsp;·&nbsp; [서비스 파이프라인](#서비스-파이프라인) &nbsp;·&nbsp; [실행하기](#내-컴퓨터에서-실행하기)
 
 </div>
 
@@ -94,6 +94,18 @@ GLINT는 반짝이는 빛이라는 뜻입니다. 전공과 역량이 다른 다�
 | Agent | 공고를 언제 어떻게 처리했는지 적은 기록, 내가 정해야 할 일, 공고를 붙여 넣거나 PDF를 올리는 입력창 |
 
 Deep Agents 판정기가 거친 단계(규칙 검사, 모델 요청, 도구 호출)는 지금 장부에만 남고, Agent 칸에는 처리 결과가 나옵니다. 화면 색은 팀 색상 가이드를 따르며, 기준은 [docs/디자인_가이드.md](docs/디자인_가이드.md)에 있습니다.
+
+## 디자인 후보
+
+첫 화면을 새로 만들기 위해 준비한 시안 세 개입니다. 아직 고르는 중입니다. PC 화면, 자격이 확인되는 순간의 반짝임, 실제 화면에 넣을 때 바뀌는 부분은 [디자인 후보 문서](docs/디자인_후보.md)에 있습니다.
+
+<table align="center">
+<tr>
+<td align="center" width="33%"><a href="docs/디자인_후보.md"><img src="docs/design/A-phone.png" width="220" alt="시안 A 오늘의 브리핑 휴대폰 첫 화면"></a><br><b>A · 오늘의 브리핑</b><br><sub>이번 주 결과를 먼저 보여 주는 아침 브리핑</sub></td>
+<td align="center" width="33%"><a href="docs/디자인_후보.md"><img src="docs/design/B-phone.png" width="220" alt="시안 B 스포트라이트 휴대폰 첫 화면"></a><br><b>B · 스포트라이트</b><br><sub>슬로건과 티켓 카드가 주인공인 게시판</sub></td>
+<td align="center" width="33%"><a href="docs/디자인_후보.md"><img src="docs/design/C-phone.png" width="220" alt="시안 C Glimy와 대화 휴대폰 첫 화면"></a><br><b>C · Glimy와 대화</b><br><sub>Glimy가 먼저 말을 거는 메신저</sub></td>
+</tr>
+</table>
 
 ## 써 보기
 
