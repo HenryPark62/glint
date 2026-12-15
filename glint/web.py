@@ -28,11 +28,16 @@ from . import pdf
 from .judge import load_judge
 from .ledger import Ledger
 from .pipeline import Pipeline
-from .replay import ROOT, SAMPLE_EVENTS, SAMPLE_PROFILE, Replayer
+from .replay import FIELD_EVENTS, FIELD_PROFILE, ROOT, SAMPLE_EVENTS, SAMPLE_PROFILE, Replayer
 from .schema import Notice, NoticePayload, Profile
 
 EVENTS = os.environ.get("GLINT_EVENTS", str(SAMPLE_EVENTS))
 PROFILE = os.environ.get("GLINT_PROFILE", str(SAMPLE_PROFILE))
+# 화면에서 바꿔 볼 수 있는 공고 묶음: 이름, 이벤트, 프로필. 처음 온 사람은 첫 번째 것을 받는다
+DATASETS = {
+    "sample": ("시연 예제", EVENTS, PROFILE),
+    **({"field": ("실제 공고", str(FIELD_EVENTS), str(FIELD_PROFILE))} if FIELD_EVENTS.exists() else {}),
+}
 SESSIONS = Path(os.environ.get("GLINT_SESSIONS", ROOT / "var" / "sessions"))
 WEB = ROOT / "web"
 COOKIE = "glint_sid"
@@ -62,7 +67,7 @@ async def headers(request: Request, call_next: Callable) -> Response:
 
 _locks: dict[str, threading.Lock] = {}
 _guard = threading.Lock()
-_seed: Optional[Path] = None
+_seeds: dict[str, Path] = {}  # 공고 묶음마다 끝까지 받아 둔 장부
 
 
 # --- 접속자별 장부 ------------------------------------------------------------------
@@ -70,7 +75,7 @@ _seed: Optional[Path] = None
 
 def _sweep() -> None:
     """하루가 지난 장부와, 한도를 넘긴 만큼의 오래된 장부를 지운다. 지금 쓰는 장부는 건드리지 않는다."""
-    files = sorted((p for p in SESSIONS.glob("*.db") if p != _seed), key=lambda p: p.stat().st_mtime, reverse=True)
+    files = sorted((p for p in SESSIONS.glob("*.db") if not p.name.startswith("seed")), key=lambda p: p.stat().st_mtime, reverse=True)
     for i, p in enumerate(files):
         if i < MAX_SESSIONS and time.time() - p.stat().st_mtime < KEEP_SECONDS:
             continue
@@ -80,21 +85,23 @@ def _sweep() -> None:
             _locks.pop(p.stem, None)
 
 
-def _seed_ledger() -> Path:
-    """예제 공고를 끝까지 받은 장부. 서버가 켜진 뒤 한 번만 만들고 새 접속자에게 복사해 준다.
+def _seed_ledger(key: str = "sample") -> Path:
+    """공고 묶음 하나를 끝까지 받은 장부. 서버가 켜진 뒤 묶음마다 한 번만 만들고 접속자에게 복사해 준다.
 
-    첫 화면부터 포스터가 걸려 있게 하면서, 접속자마다 판정기를 다시 부르지 않기 위한 것이다.
+    첫 화면부터 포스터가 걸려 있게 하면서, 접속자마다 판정기를 다시 부르지 않기 위한 것이다. _guard 를 잡고 부른다.
     """
-    global _seed
-    if _seed is None or not _seed.exists():
-        path = SESSIONS / "seed.db"
+    path = _seeds.get(key)
+    if path is None or not path.exists():
+        path = SESSIONS / f"seed-{key}.db"
+        _, events, profile = DATASETS[key]
+        SESSIONS.mkdir(parents=True, exist_ok=True)
         with Ledger(path) as db:
             r = Replayer(db, judge)
-            r.reset(EVENTS, PROFILE)
+            r.reset(events, profile)
             for _ in r.play():
                 pass
-        _seed = path
-    return _seed
+        _seeds[key] = path
+    return path
 
 
 @contextmanager
@@ -166,6 +173,8 @@ def state(db: Ledger) -> dict:
     return {
         "clock": db.clock,
         "judge": judge.name,
+        "dataset": dataset_of(db),
+        "datasets": {k: v[0] for k, v in DATASETS.items()},
         "replay": {
             "done": total - left,
             "total": total,
@@ -201,7 +210,8 @@ class Act(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    action: Literal["step", "play", "reset", "approve", "reject", "exclude", "restore", "rejudge", "block", "inbox", "profile"]
+    action: Literal["step", "play", "reset", "dataset", "approve", "reject", "exclude", "restore", "rejudge", "block", "inbox", "profile"]
+    dataset: Optional[str] = Field(None, max_length=20)
     opp_id: Optional[str] = Field(None, max_length=40)
     draft_id: Optional[int] = None
     subject: Optional[str] = Field(None, max_length=300)
@@ -247,6 +257,22 @@ def _block(db: Ledger, p: Pipeline, a: Act) -> None:
     p.block_type(category, a.opp_id)
 
 
+def dataset_of(db: Ledger) -> str:
+    """이 장부에 실린 공고 묶음."""
+    path = db.get_meta("events_path")
+    return next((k for k, (_, events, _p) in DATASETS.items() if events == path), "sample")
+
+
+def _switch(db: Ledger, key: Optional[str]) -> None:
+    """다른 공고 묶음으로 바꾼다. 끝까지 받아 둔 장부를 덮어써서, 바꿀 때마다 판정기를 다시 부르지 않는다."""
+    if key not in DATASETS:
+        raise ValueError("없는 공고 묶음입니다")
+    with _guard:
+        seed = _seed_ledger(key)
+    with Ledger(seed, readonly=True) as src:
+        src.conn.backup(db.conn)
+
+
 def _step(r: Replayer) -> None:
     s = r.step()
     if s and not s.ok:
@@ -282,7 +308,8 @@ def _act(db: Ledger, a: Act) -> dict:
     run: dict[str, Callable[[], Any]] = {
         "step": lambda: _step(r),
         "play": lambda: list(r.play()),
-        "reset": lambda: r.reset(EVENTS, PROFILE),
+        "reset": lambda: r.reset(*DATASETS[dataset_of(db)][1:]),
+        "dataset": lambda: _switch(db, a.dataset),
         "approve": lambda: p.approve_draft(a.draft_id, a.subject, a.body),
         "reject": lambda: p.reject_draft(a.draft_id),
         "exclude": lambda: p.exclude_once(_notice_id(db, a)),
@@ -292,9 +319,9 @@ def _act(db: Ledger, a: Act) -> dict:
         "inbox": lambda: _inbox(db, p, a),
         "profile": lambda: _profile(p, a),
     }
-    if a.action == "reset":
+    if a.action in ("reset", "dataset"):  # 장부를 통째로 바꾸므로 판단이 달라진 공고를 따로 세지 않는다
         try:
-            run["reset"]()
+            run[a.action]()
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
         return {"judged": [], "state": state(db)}

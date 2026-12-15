@@ -12,7 +12,7 @@ from glint.judge.stub import RuleStubJudge
 from glint.ledger import Ledger, LedgerReader
 from glint.normalize import clean_text, extract_deadline, extract_period, make_spans
 from glint.pipeline import MAX_ATTEMPTS, NotReady
-from glint.replay import SAMPLE_EVENTS, SAMPLE_PROFILE, Replayer, load_events, load_profile
+from glint.replay import FIELD_EVENTS, FIELD_PROFILE, SAMPLE_EVENTS, SAMPLE_PROFILE, Replayer, load_events, load_profile
 from glint.scenarios import run_scenarios
 from glint.schema import Event, Notice, NoticePayload, Profile
 
@@ -404,3 +404,15 @@ def test_judge_run_is_serialisable(make):
     play_all(r)
     raw = r.db.one("SELECT result FROM attempts")["result"]
     assert JudgeRun(result=json.loads(raw)).result.decision.value == "NOTIFY"
+
+
+def test_field_data_is_ready_to_replay():
+    """권인석 님의 실제 공고: 형식 점검을 통과하고, 기대 결과가 공고와 하나씩 짝을 이룬다."""
+    for name in ("events", "dev20"):
+        events = FIELD_EVENTS.with_name(f"{name}.jsonl")
+        assert check_data(events) == [], name
+        ids = [e.event_id for e in load_events(events)]
+        expected = [json.loads(x)["event_id"] for x in FIELD_EVENTS.with_name(f"{name}.expected.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+        assert sorted(ids) == sorted(expected) and len(set(ids)) == len(ids), name
+    assert len(load_events(FIELD_EVENTS)) == 30
+    load_profile(FIELD_PROFILE)

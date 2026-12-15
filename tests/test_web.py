@@ -14,7 +14,7 @@ from glint import web
 @pytest.fixture
 def visitor(tmp_path, monkeypatch):
     monkeypatch.setattr(web, "SESSIONS", tmp_path)
-    monkeypatch.setattr(web, "_seed", None)
+    monkeypatch.setattr(web, "_seeds", {})
 
     def new(empty=True):
         c = TestClient(web.app)
@@ -26,7 +26,7 @@ def visitor(tmp_path, monkeypatch):
 
 
 def ledgers(path):
-    return [p for p in path.glob("*.db") if p.name != "seed.db"]
+    return [p for p in path.glob("*.db") if not p.name.startswith("seed")]
 
 
 def act(c, action, status=200, **kw):
@@ -85,6 +85,20 @@ def test_first_visit_shows_a_filled_wall(visitor):
     s = visitor(empty=False).get("/api/state").json()
     assert [c["decision"] for c in s["cards"]].count("HOLD") == 2 and len(s["silent"]) == 8
     assert s["replay"]["waiting_reply"]
+
+
+def test_switch_to_real_notices_and_back(visitor):
+    c = visitor(empty=False)
+    s = c.get("/api/state").json()
+    assert s["dataset"] == "sample" and s["datasets"] == {"sample": "시연 예제", "field": "실제 공고"}
+    s = act(c, "dataset", dataset="field")["state"]
+    assert s["dataset"] == "field" and len(s["week"]) == 30 and not s["replay"]["can_step"]
+    s = act(c, "reset")["state"]
+    assert s["dataset"] == "field" and s["replay"] == {**s["replay"], "done": 0, "total": 30}
+    assert act(c, "step")["judged"][0]["title"] == "ax해커톤 1기"
+    s = act(c, "dataset", dataset="sample")["state"]
+    assert s["dataset"] == "sample" and len(s["week"]) == 12
+    assert "없는 공고 묶음" in act(c, "dataset", 400, dataset="nope")["detail"]
 
 
 def test_visitors_do_not_share_a_ledger(visitor):

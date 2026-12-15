@@ -296,10 +296,16 @@ function renderBar() {
   const reset = () => act({ action: "reset" }, "벽을 비웠습니다. 공고를 하나씩 받아 보세요.");
   const status = r.can_step ? `준비한 소식 ${r.total}건 중 ${r.done}건을 받았습니다.`
     : r.waiting_reply ? "문의 메일을 보내면 주최 측 회신이 도착합니다." : "준비한 소식을 모두 받았습니다.";
+  // 시연 예제와 실제 공고를 바꿔 본다. 실제 공고는 아직 임시 키워드 규칙이 판단하므로 바꿀 때 알려 준다
+  const other = Object.keys(S.datasets).find((k) => k !== S.dataset);
+  const name = (k) => S.datasets[k];
+  const swap = () => act({ action: "dataset", dataset: other }, `${name(other)}로 바꿨습니다.${
+    other === "field" && S.judge === "stub" ? " 판단은 아직 임시 키워드 규칙이 합니다." : ""}`);
 
   $("bar").replaceChildren(
     el("div", { class: "clock" }, el("span", {}, "시연 시계"), el("b", {}, `${day(S.clock)}(${weekday(S.clock)}) ${S.clock.slice(11, 16)}`)),
-    el("p", {}, status),
+    // 바꾸기 버튼은 안내 문장 끝에 둔다. 휴대폰에서 위 줄의 시계와 버튼이 좁아지지 않게
+    el("p", {}, el("b", {}, name(S.dataset)), ` · ${status} `, other && button(`${name(other)}로 보기`, swap)),
     el("div", { class: "row" },
       r.done > 0 && button("처음부터 다시 보기", reset),
       r.can_step && !r.only_replies && button("모두 받기", all),

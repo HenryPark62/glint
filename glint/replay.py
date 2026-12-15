@@ -15,6 +15,9 @@ from .schema import Event, EventType, Profile
 ROOT = Path(__file__).resolve().parent.parent
 SAMPLE_EVENTS = ROOT / "data" / "events.sample.jsonl"
 SAMPLE_PROFILE = ROOT / "data" / "profile.sample.json"
+# 권인석 님이 모은 실제 공고 30건. 원문 전체가 아니라 제목, 기관, 자격 문구, 마감·일정·장소를 옮긴 것이다 (data/field/README.md)
+FIELD_EVENTS = ROOT / "data" / "field" / "events.jsonl"
+FIELD_PROFILE = ROOT / "data" / "field" / "profile.json"
 DEFAULT_DB = ROOT / "var" / "ledger.db"
 
 
