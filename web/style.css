@@ -63,7 +63,8 @@ button { border: 0; background: none; cursor: pointer; text-align: start; }
 
 /* 위쪽 */
 .top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; padding: 24px var(--side) 18px; }
-.brand { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
+.brand { display: flex; align-items: center; gap: 8px; font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
+.brand img { flex: none; width: 34px; height: 34px; }
 .top h1 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; flex: 1 1 280px; font-size: 17px; font-weight: 500; }
 .top h1 .counts { display: flex; flex-wrap: wrap; gap: 6px; }
 .top .outline { min-height: 44px; }
