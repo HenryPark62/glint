@@ -172,8 +172,10 @@ def state(db: Ledger) -> dict:
     today = datetime.fromisoformat(db.clock).date()
     r = Replayer(db, judge)
     total = db.one("SELECT COUNT(*) AS n FROM events WHERE origin='replay'")["n"]
-    left, waiting = len(r.pending()), len(r.waiting_replies())
-    sent = db.one("SELECT 1 AS x FROM drafts WHERE status='sent_simulated'") is not None
+    replies = r.waiting_replies()
+    left, waiting = len(r.pending()), len(replies)
+    # 승인한 문의의 회신이 있을 때만 받을 수 있다. 회신을 준비하지 않은 문의를 보내고 누르면 아무것도 오지 않는다
+    sent = any(r.reply_ready(e) for e in replies)
     silent_now = {j["opp_id"] for j in db.current_judgments() if j["decision"] == "SILENT"}
     return {
         "clock": db.clock,

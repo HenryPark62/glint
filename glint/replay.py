@@ -92,6 +92,14 @@ class Replayer:
         """사용자가 문의를 보내지 않아 아직 오지 않은 회신."""
         return [e for e in self.pending() if e.type is EventType.ORGANIZER_REPLY]
 
+    def reply_ready(self, event: Event) -> bool:
+        """이 회신이 지금 도착할 수 있는지: 회신 대상 공고의 문의를 사용자가 승인했을 때만."""
+        try:
+            self.pipeline._require_sent_inquiry(event)
+        except NotReady:
+            return False
+        return True
+
 
 def fingerprint(events: str | Path, profile: str | Path) -> str:
     """공고 묶음의 내용 확인값. 데이터 파일이 한 글자라도 바뀌면 달라진다. 줄바꿈 방식(CRLF·LF) 차이는 무시한다."""

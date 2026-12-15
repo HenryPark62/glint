@@ -268,3 +268,12 @@ def test_phone_view_frames_the_app(visitor):
     assert re.search(r"frame-ancestors 'self'(;|$)", app.headers["content-security-policy"])
     assert "x-frame-options" not in app.headers
     assert "<script>" not in page.text and "style=" not in page.text  # 스크립트와 스타일은 파일로만
+
+
+def test_reply_button_only_when_a_reply_can_arrive(visitor):
+    """회신을 준비하지 않은 문의를 보내도 「주최 측 회신 받기」가 생기지 않는다."""
+    c = visitor()
+    s = act(c, "play")["state"]
+    other = next(x for x in s["cards"] if x["draft"] and x["draft"]["status"] == "pending" and "예비 창업가" not in x["title"])
+    s = act(c, "approve", draft_id=other["draft"]["draft_id"])["state"]
+    assert not s["replay"]["can_step"]
