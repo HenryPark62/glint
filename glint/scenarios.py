@@ -181,8 +181,9 @@ def run_followups(judge: Judge, on_check: Optional[Callable[[Check], None]] = No
             d = r.db.latest_draft(judged(r, "E003").get("opp_id", "")) or {"subject": "", "body": ""}
             body = d["body"]
             missing = [w for w in ("재학생", "졸업", "2027년 2월") if w not in body]
-            check("9", "문의 초안에 공고 문구와 내 졸업 시기가 있고 질문이 하나",
-                  body and not missing and body.count("?") <= 1,
+            check("9", "문의 초안에 공고 문구와 내 졸업 시기가 있고 질문이 하나, 정한 형식대로",
+                  not missing and body.count("?") <= 1 and d["subject"].startswith("[문의]")
+                  and body.startswith("안녕하세요") and body.rstrip().endswith("감사합니다.") and "○" not in body,
                   (f"빠진 말 {missing}\n" if missing else "") + f"제목: {d['subject']}\n{body}")
             approve(r)
             r.step()
