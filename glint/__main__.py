@@ -11,7 +11,7 @@ from .evaluate import check_data, evaluate
 from .judge import load_judge
 from .ledger import Ledger
 from .replay import DATASETS, DEFAULT_DB, PREBUILT, SAMPLE_EVENTS, SAMPLE_PROFILE, Replayer, build_seed, dump_json
-from .scenarios import run_scenarios
+from .scenarios import Check, run_followups, run_scenarios
 
 
 def main() -> int:
@@ -32,6 +32,8 @@ def main() -> int:
     s.add_argument("--db", default=DEFAULT_DB)
 
     sub.add_parser("scenarios", help="시연 시나리오 1-8 통과 여부 점검")
+
+    sub.add_parser("followups", help="문의 초안 내용과 회신·정정 재판단의 다른 갈래 점검")
 
     s = sub.add_parser("eval", help="기대 결과와 판정 비교")
     s.add_argument("--events", default=SAMPLE_EVENTS)
@@ -100,6 +102,15 @@ def main() -> int:
         checks = run_scenarios(judge)
         for c in checks:
             print(f"{'통과' if c.ok else '실패'}  {c.scenario} [{c.priority}] {c.what}\n        {c.detail}")
+        print(f"\n{sum(c.ok for c in checks)}/{len(checks)} 통과")
+        return 0 if all(c.ok for c in checks) else 1
+
+    if args.cmd == "followups":
+        def show_check(c: Check) -> None:
+            detail = c.detail.replace("\n", "\n        ")
+            print(f"{'통과' if c.ok else '실패'}  {c.scenario} {c.what}\n        {detail}", flush=True)
+
+        checks = run_followups(judge, show_check)
         print(f"\n{sum(c.ok for c in checks)}/{len(checks)} 통과")
         return 0 if all(c.ok for c in checks) else 1
 

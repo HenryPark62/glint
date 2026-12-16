@@ -13,7 +13,7 @@ from glint.ledger import Ledger, LedgerReader
 from glint.normalize import clean_text, extract_deadline, extract_period, make_spans
 from glint.pipeline import MAX_ATTEMPTS, NotReady
 from glint.replay import FIELD_EVENTS, FIELD_PROFILE, SAMPLE_EVENTS, SAMPLE_PROFILE, Replayer, load_events, load_profile
-from glint.scenarios import run_scenarios
+from glint.scenarios import run_followups, run_scenarios
 from glint.schema import Event, Notice, NoticePayload, Profile
 
 REF = date(2026, 12, 14)
@@ -350,6 +350,14 @@ def test_eval_reports_each_notice_as_soon_as_it_is_judged():
     assert [x["event_id"] for x, *_ in seen] == [x["event_id"] for x in res["rows"]]
     assert [n for _, n, _, _ in seen] == list(range(1, 13)) and {total for *_, total, _ in seen} == {12}
     assert seen[0][3] == 1 < len(judged)  # 첫 줄은 나머지를 판정하기 전에 나온다
+
+
+def test_followups_after_replies_and_corrections():
+    seen = []
+    checks = run_followups(RuleStubJudge(), seen.append)
+    assert seen == checks and [c.scenario for c in checks] == ["9", "10", "11", "12", "13", "14"]
+    # 12 는 회신 속 추가 서류를 읽어야 한다. 키워드 규칙은 공고의 서류만 찾으므로 실제 판정기로만 통과할 수 있다
+    assert [c.scenario for c in checks if not c.ok] == ["12"]
 
 
 def test_topic_words_do_not_match_inside_other_words():
