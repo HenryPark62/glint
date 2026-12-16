@@ -1,0 +1,20 @@
+{
+  "name": "Glimy",
+  "short_name": "Glimy",
+  "description": "넘치는 공고 속, 내 기회만 반짝. 공모전·해커톤 공고를 대신 읽고 지원할 수 있는 것만 골라 주는 Glimy",
+  "lang": "ko",
+  "dir": "ltr",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#F5FBFA",
+  "theme_color": "#F5FBFA",
+  "icons": [
+    { "src": "/static/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/static/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/static/icons/maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "/static/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

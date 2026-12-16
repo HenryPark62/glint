@@ -1,0 +1,117 @@
+/* PC 에서 휴대폰 틀 안에 실제 화면을 띄워 보는 쪽(/phone). 서비스 화면(style.css)은 쓰지 않고, 필요한 색만 옮겨 왔다.
+   색은 docs/디자인_가이드.md 의 변수 그대로. 밝은 브랜드 색은 배경 장식에만 쓴다. */
+@font-face { font-family: Pretendard; font-weight: 100 900; font-display: swap; src: url(fonts/Pretendard.woff2) format("woff2"); }
+
+:root {
+  color-scheme: light;
+  --brand-aqua: #43FAE7; --brand-mint: #93F4A9; --brand-sky: #5DCDFE;
+  --ink: #14323A; --ink-2: #3C5A60; --ink-3: #627176;
+  --primary: #0B7C78; --primary-hover: #096664;
+  --bg: #F5FBFA; --card: #FFFFFF; --line: #D5E5E1;
+  --s: 0.75; /* 휴대폰 틀의 배율. phone.js 가 창 크기에 맞춰 바꾼다 */
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--bg); color: var(--ink);
+  font: 16px/1.5 Pretendard, "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+  word-break: keep-all; overflow-wrap: anywhere;
+}
+/* 서비스 화면과 같은 맨 위 띠. 민트 그린 → 아쿠아 → 스카이 */
+body::before {
+  content: ""; position: fixed; inset: 0 0 auto; z-index: 1; height: 4px;
+  background: linear-gradient(90deg, var(--brand-mint), var(--brand-aqua), var(--brand-sky));
+}
+h1, h2, p { margin: 0; }
+button { font: inherit; border: 0; cursor: pointer; }
+:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+
+.solid, .outline {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 48px; padding: 0 20px; border-radius: 8px; font-weight: 700; text-decoration: none; white-space: nowrap;
+}
+.solid { background: var(--primary); color: #fff; }
+.solid:hover { background: var(--primary-hover); }
+.outline { border: 1px solid var(--primary); background: var(--card); color: var(--primary); font-weight: 600; }
+.outline:hover { border-color: var(--primary-hover); background: var(--bg); color: var(--primary-hover); }
+.outline:disabled { cursor: progress; opacity: 0.6; }
+
+/* 무대. 기본은 위에 안내 한 줄, 아래에 휴대폰. 넓은 가로 화면에서는 휴대폰을 가운데 두고 양옆에 안내를 둔다 */
+.stage {
+  --wide: 0; /* phone.js 가 배율을 계산할 때 읽는다 */
+  min-height: 100vh; min-height: 100dvh;
+  display: grid; grid-template: "info" auto "slot" minmax(0, 1fr) / minmax(0, 1fr);
+  justify-items: center; align-items: center; gap: 16px;
+  padding: 20px 24px;
+  /* 휴대폰 뒤의 은은한 빛 */
+  background:
+    radial-gradient(38% 46% at 50% 56%, color-mix(in srgb, var(--brand-aqua) 26%, transparent), transparent 70%),
+    radial-gradient(30% 40% at 42% 40%, color-mix(in srgb, var(--brand-mint) 22%, transparent), transparent 70%),
+    radial-gradient(30% 40% at 58% 70%, color-mix(in srgb, var(--brand-sky) 20%, transparent), transparent 70%);
+}
+
+.info { grid-area: info; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; width: min(100%, 760px); }
+.brand { display: flex; align-items: center; gap: 8px; font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
+.brand img { flex: none; width: 34px; height: 34px; }
+.info h1 { flex: 1 1 auto; font-size: 17px; font-weight: 600; color: var(--ink-2); }
+.lead { display: none; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.qr { display: none; }
+
+@media (min-width: 1000px) and (min-aspect-ratio: 5/4) {
+  .stage {
+    --wide: 1;
+    grid-template: "info slot qr" minmax(0, 1fr) / minmax(0, 1fr) auto minmax(0, 1fr);
+    column-gap: clamp(40px, 5vw, 96px);
+    padding: clamp(20px, 4vh, 48px) clamp(24px, 4vw, 72px);
+    background:
+      radial-gradient(22% 44% at 50% 52%, color-mix(in srgb, var(--brand-aqua) 30%, transparent), transparent 70%),
+      radial-gradient(18% 36% at 45% 36%, color-mix(in srgb, var(--brand-mint) 26%, transparent), transparent 70%),
+      radial-gradient(18% 36% at 55% 70%, color-mix(in srgb, var(--brand-sky) 24%, transparent), transparent 70%);
+  }
+  .info { display: grid; justify-items: start; gap: 0; justify-self: end; width: min(100%, 340px); }
+  .brand { margin-bottom: clamp(20px, 4vh, 40px); font-size: 26px; }
+  .brand img { width: 40px; height: 40px; }
+  .info h1 { font-size: clamp(28px, 2.3vw, 40px); font-weight: 800; line-height: 1.25; letter-spacing: -0.02em; color: var(--ink); text-wrap: balance; }
+  .lead { display: block; margin-top: 14px; font-size: 17px; color: var(--ink-2); text-wrap: balance; }
+  .actions { margin-top: clamp(20px, 4vh, 32px); }
+  .qr {
+    grid-area: qr; justify-self: start; display: grid; justify-items: center; gap: 6px;
+    padding: 20px 22px 18px; border: 1px solid var(--line); border-radius: 16px; background: var(--card);
+    text-align: center;
+  }
+  .qr h2 { margin-bottom: 8px; font-size: 18px; font-weight: 700; }
+  .qr img { display: block; width: 132px; height: 132px; }
+  .qr p { margin-top: 4px; font-size: 14px; color: var(--ink-2); }
+  .qr .url { margin-top: 0; font-size: 13px; color: var(--ink-3); }
+}
+
+/* 휴대폰 틀. 실제 크기(가로 424 · 세로 872)로 그린 뒤 통째로 배율만 바꾼다.
+   화면은 휴대폰 크기인 390 × 844 이고, 그 안의 서비스 화면은 휴대폰 배치(640px 이하)로 보인다. */
+.slot { grid-area: slot; position: relative; width: calc(424px * var(--s)); height: calc(872px * var(--s)); }
+.phone { position: absolute; top: 0; left: 0; width: 424px; height: 872px; transform: scale(var(--s)); transform-origin: 0 0; }
+.body {
+  position: absolute; inset: 0 3px; padding: 14px; border-radius: 54px;
+  background: linear-gradient(150deg, #2B3B40, #111B1E 38%, #0C1416 70%, #223236);
+  box-shadow:
+    inset 0 0 0 1.5px #3E5157,
+    inset 0 0 0 4px #0A1012,
+    0 40px 70px -30px rgb(20 50 58 / 0.55),
+    0 18px 30px -18px rgb(20 50 58 / 0.4);
+}
+.screen {
+  position: relative; width: 390px; height: 844px; overflow: hidden; border-radius: 40px;
+  background: var(--bg); box-shadow: 0 0 0 1px #000;
+}
+.screen iframe { display: block; width: 390px; height: 844px; border: 0; background: var(--bg); }
+/* 위쪽 테두리 안의 작은 카메라 */
+.camera {
+  position: absolute; top: 4px; left: 50%; width: 52px; height: 6px; margin-left: -26px; border-radius: 3px;
+  background: radial-gradient(circle at 44px 3px, #2F4A5C 0 1.6px, #0E1719 2.2px) #05090A;
+}
+/* 옆면 버튼: 왼쪽 음량 두 개, 오른쪽 전원 */
+.key { position: absolute; width: 4px; background: linear-gradient(90deg, #1B272A, #34474D); }
+.vol-up, .vol-down { left: 0; border-radius: 2px 0 0 2px; }
+.vol-up { top: 168px; height: 60px; }
+.vol-down { top: 240px; height: 60px; }
+.power { right: 0; top: 206px; height: 96px; border-radius: 0 2px 2px 0; background: linear-gradient(90deg, #34474D, #1B272A); }
