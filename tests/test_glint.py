@@ -6,9 +6,9 @@ from datetime import date
 import pytest
 
 from glint.dedup import match_activity
-from glint.evaluate import check_data
+from glint.evaluate import check_data, evaluate
 from glint.judge import JudgeRun
-from glint.judge.stub import RuleStubJudge
+from glint.judge.stub import RuleStubJudge, mentions
 from glint.ledger import Ledger, LedgerReader
 from glint.normalize import clean_text, extract_deadline, extract_period, make_spans
 from glint.pipeline import MAX_ATTEMPTS, NotReady
@@ -335,6 +335,26 @@ def test_deadline_reminder_is_sent_once(make):
 
 
 # --- 시나리오와 재현성 ----------------------------------------------------------------
+
+
+def test_eval_reports_each_notice_as_soon_as_it_is_judged():
+    judged, seen = [], []
+
+    class Counting(RuleStubJudge):
+        def judge(self, ctx, reader, feedback):
+            judged.append(ctx.opp_id)
+            return super().judge(ctx, reader, feedback)
+
+    expected = SAMPLE_EVENTS.with_name("events.sample.expected.jsonl")
+    res = evaluate(Counting(), SAMPLE_EVENTS, expected, SAMPLE_PROFILE, on_row=lambda x, n, total: seen.append((x, n, total, len(judged))))
+    assert [x["event_id"] for x, *_ in seen] == [x["event_id"] for x in res["rows"]]
+    assert [n for _, n, _, _ in seen] == list(range(1, 13)) and {total for *_, total, _ in seen} == {12}
+    assert seen[0][3] == 1 < len(judged)  # 첫 줄은 나머지를 판정하기 전에 나온다
+
+
+def test_topic_words_do_not_match_inside_other_words():
+    assert mentions("2027 ai 공모전", "AI") and mentions("생성형AI로 만든 영상", "AI")
+    assert not mentions("email 로 available 한 접수", "AI")
 
 
 def test_planned_scenarios():

@@ -497,6 +497,8 @@ function profile() {
   const residence = select([null, ...new Set([...REGIONS.filter((r) => r !== "온라인"), "해외", ...(p.residence ? [p.residence] : [])])], p.residence ?? null, (v) => v ?? "선택 안 함");
   const school = el("input", { type: "text", maxlength: "60", placeholder: "비워 둘 수 있습니다" });
   school.value = p.school ?? "";
+  const topics = el("input", { type: "text", maxlength: "200", placeholder: "예: AI, 의료, 환경, 마케팅" });
+  topics.value = (p.topics ?? []).join(", ");
   const periods = el("div", { class: "periods" });
   const addPeriod = (x = {}) => {
     const row = el("div", {},
@@ -523,6 +525,7 @@ function profile() {
         residence: residence.value || null,
         school: school.value.trim() || null,
         interests: checked("interests"),
+        topics: topics.value.split(",").map((t) => t.trim()).filter(Boolean),
         regions: checked("regions"),
         blocked_types: checked("blocked"),
         unavailable_periods: ranges.map(([start, end]) => ({ start, end })),
@@ -542,6 +545,7 @@ function profile() {
       el("div", {}, field("pf-residence", "거주 지역 (선택)", residence)),
       el("div", {}, field("pf-school", "소속 대학 (선택)", school))),
     el("fieldset", {}, el("legend", {}, "관심 활동 유형"), picks("interests", CATEGORIES, p.interests)),
+    field("pf-topics", "관심 주제 (선택, 쉼표로 구분. 유형이나 주제 중 하나만 맞아도 추천해요)", topics),
     el("fieldset", {}, el("legend", {}, "갈 수 있는 지역 (고르지 않으면 제한 없음)"), picks("regions", REGIONS, p.regions)),
     el("fieldset", {}, el("legend", {}, "추천을 끈 유형"), picks("blocked", CATEGORIES, p.blocked_types)),
     el("fieldset", {}, el("legend", {}, "참여할 수 없는 기간"), periods, button("기간 추가", () => addPeriod())),

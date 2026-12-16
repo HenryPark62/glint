@@ -29,6 +29,11 @@ from . import JudgeRun
 _SUBMISSION = re.compile(r"제출|서류|신청서|지원서|신청\s*방법|접수\s*방법")
 
 
+def mentions(text: str, topic: str) -> bool:
+    """주제어가 글에 그대로 나오는가. 영문 주제어(AI)가 다른 낱말(email) 안에서 걸리지 않게 앞뒤 영문자를 막는다."""
+    return re.search(rf"(?<![A-Za-z]){re.escape(topic)}(?![A-Za-z])", text, re.IGNORECASE) is not None
+
+
 class RuleStubJudge:
     name = "stub"
 
@@ -59,8 +64,12 @@ class RuleStubJudge:
 
         if deadline and deadline < date.fromisoformat(ctx.now[:10]):
             return silent("closed", f"접수가 {deadline}에 마감되었습니다.", deadline_ev)
-        if p.interests and notice["category"] and notice["category"] not in p.interests:
-            return silent("interest_mismatch", f"관심 유형이 아닌 활동({notice['category']})입니다.", [])
+        # 활동 유형이나 관심 주제 중 하나만 맞아도 관심 공고로 본다. 주제는 여기서 낱말로만 찾는다.
+        text = " ".join([notice["title"], *(s["text"] for s in spans)])
+        if (p.interests or p.topics) and notice["category"] and notice["category"] not in p.interests:
+            if not any(mentions(text, t) for t in p.topics):
+                why = "관심 유형과 관심 주제에 모두 맞지 않는" if p.topics else "관심 유형이 아닌"
+                return silent("interest_mismatch", f"{why} 활동({notice['category']})입니다.", [])
         if period:
             for busy in p.unavailable_periods:
                 if period.overlaps(busy):

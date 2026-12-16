@@ -6,6 +6,7 @@ import json
 import tempfile
 from datetime import date
 from pathlib import Path
+from typing import Callable, Optional
 
 from .judge import Judge
 from .ledger import Ledger
@@ -27,30 +28,43 @@ def load_expected(path: str | Path) -> dict[str, str]:
     return out
 
 
-def evaluate(judge: Judge, events: str | Path, expected: str | Path, profile: str | Path) -> dict:
-    """새 장부에서 이벤트를 모두 재생하고, 각 글이 도착한 시점의 판정을 기대 결과와 비교한다."""
+def evaluate(judge: Judge, events: str | Path, expected: str | Path, profile: str | Path,
+             on_row: Optional[Callable[[dict, int, int], None]] = None) -> dict:
+    """새 장부에서 이벤트를 모두 재생하고, 각 글이 도착한 시점의 판정을 기대 결과와 비교한다.
+
+    on_row(비교 한 건, 몇 번째, 전체)를 주면 한 건이 끝날 때마다 부른다. 판정 순서와 횟수는 그대로다.
+    """
     want = load_expected(expected)
     with tempfile.TemporaryDirectory() as tmp, Ledger(Path(tmp) / "eval.db") as db:
         r = Replayer(db, judge)
         r.reset(events, profile)
-        steps = {s.event_id: s for s in r.play()}
-        rows = []
-        for event_id, exp in want.items():
+        done: dict[str, dict] = {}
+
+        def compare(event_id: str, note: str) -> None:
+            exp = want[event_id]
             j = db.one("SELECT * FROM judgments WHERE event_id=? ORDER BY judgment_id DESC LIMIT 1", event_id)
             got = (j["decision"] or "확인 불가") if j else "판정 없음"
-            reason = j["reason"] if j else (steps[event_id].note if event_id in steps else "재생되지 않은 이벤트")
+            reason = j["reason"] if j else note
             run = db.one("SELECT run_id FROM attempts WHERE event_id=? ORDER BY attempt_id DESC LIMIT 1", event_id)
-            rows.append(
-                {
-                    "event_id": event_id,
-                    "expected": exp,
-                    "actual": got,
-                    "match": got == exp,
-                    "reason_code": j["reason_code"] if j else None,
-                    "reason": reason,
-                    "run_id": run["run_id"] if run else None,
-                }
-            )
+            done[event_id] = {
+                "event_id": event_id,
+                "expected": exp,
+                "actual": got,
+                "match": got == exp,
+                "reason_code": j["reason_code"] if j else None,
+                "reason": reason,
+                "run_id": run["run_id"] if run else None,
+            }
+            if on_row:
+                on_row(done[event_id], len(done), len(want))
+
+        for s in r.play():
+            if s.event_id in want:
+                compare(s.event_id, s.note)
+        for event_id in want:
+            if event_id not in done:
+                compare(event_id, "재생되지 않은 이벤트")
+        rows = [done[event_id] for event_id in want]
     silent = [x for x in rows if x["expected"] == "SILENT"]
     shown = [x for x in rows if x["expected"] in SHOWN]
     return {

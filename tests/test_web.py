@@ -230,6 +230,15 @@ def test_profile_keeps_optional_age_residence_and_school(visitor):
     act(c, "profile", 422, profile={**s["profile"], "age": 0})
 
 
+def test_profile_keeps_topics(visitor):
+    c = visitor()
+    old = c.get("/api/state").json()["profile"]
+    assert old["topics"] == []  # 예전 프로필은 비어 있다
+    out = act(c, "profile", profile={**old, "topics": [" AI ", "의료", "AI", ""]})
+    assert out["state"]["profile"]["topics"] == ["AI", "의료"]
+    act(c, "profile", 422, profile={**old, "topics": ["가" * 21]})
+
+
 @pytest.mark.parametrize(
     "body",
     [

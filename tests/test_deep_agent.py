@@ -266,6 +266,19 @@ def test_schedule_rule_only_decides_when_the_whole_activity_is_blocked(make, bus
         assert a["model"] == "Scripted" and a["steps"][0] == {"type": "rules", "result": "pass"} and model.requests == 2
 
 
+@pytest.mark.parametrize("profile, reason, requests", [
+    ({"regions": ["부산"]}, "region_mismatch", 0),          # 가능 지역 밖은 규칙으로 끝낸다
+    ({"interests": ["창업"]}, "interest_mismatch", 0),      # 주제를 적지 않았으면 유형만 비교한다
+    ({"interests": ["창업"], "topics": ["테스트"]}, "all_match", 2),       # 유형이 달라도 주제가 맞으면 본다
+    ({"interests": ["창업"], "topics": ["해양생물"]}, "interest_mismatch", 2),  # 낱말이 없어도 에이전트가 확인한다
+])
+def test_regions_and_topics(make, profile, reason, requests):
+    model = Scripted()
+    r = make([notice_event("A")], judge=DeepAgentJudge(model=model), **profile)
+    play_all(r)
+    assert (judgment(r, "A")["reason_code"], model.requests) == (reason, requests)
+
+
 def test_rule_result_without_evidence_goes_to_the_agent_on_retry(make):
     # 마감일은 데이터 항목에만 있고 원문에는 규칙이 찾는 마감 문장이 없다. 규칙은 근거 없이 closed 를 낸다.
     e = notice_event("A")

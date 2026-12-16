@@ -4,7 +4,7 @@
 
 1. 규칙 검사(모델 호출 없음): 마감 경과·관심 유형·참여 불가 기간·지역은 임시 규칙 판정기와 같은 코드로
    먼저 거른다. 여기서 끝나면 모델을 부르지 않는다. 참여 불가 기간은 활동 기간 전체가 그 안에 들 때만 여기서
-   거르고, 일부만 겹치면 에이전트에게 넘긴다.
+   거르고, 일부만 겹치면 에이전트에게 넘긴다. 활동 유형이 달라도 관심 주제를 적어 두었으면 공고 내용과 맞는지 에이전트가 판단한다.
 2. 판정 에이전트: create_deep_agent 로 만든 에이전트가 읽기 도구 다섯 개로 원문·프로필·이력·FAQ·회신을
    읽고 JudgeResult 를 구조화 출력으로 낸다. 근거 검증·재시도·기록은 서버(pipeline/verify)가 맡는다.
 
@@ -87,22 +87,34 @@ PROMPT = """너는 GLINT 공고 판정 에이전트다. 대학생·대학원생 
 
 ## 프로필로 확인할 수 없는 조건
 - 확인에 쓸 수 있는 것은 get_profile 이 돌려준 값뿐이다. 거기에 없는 항목이나 비어 있는 항목은 짐작하지 않는다. 학적이나 전공에서 나이·거주지·소속 대학을 미루어 판단하지 않는다.
-- 나이(age, 만 나이), 거주지(residence, 지역 이름이며 "해외"면 국내 거주가 아니다), 소속 대학(school): get_profile 결과에 그 값이 있으면 공고의 요건과 비교해 결론을 낸다. 충족하면 다른 조건에 따라 판단하고, 충족하지 못하면 SILENT ineligible 이다. 값이 없거나 비어 있으면 HOLD, profile_incomplete, next_action 은 ask_user 이고 question 에 그 값을 묻는다. 예: 「만 14세 이상」, 「만 39세 이하」, 「광주 지역 거주자」, 「국내 거주」, 「○○대학교 재학생」, 「부산지역 대학 재학생」, 「국내 대학 소속」.
+- 나이(age, 만 나이), 거주지(residence, 지역 이름이며 "해외"면 국내 거주가 아니다), 소속 대학(school): get_profile 결과에 그 값이 있으면 공고의 요건과 비교해 결론을 낸다. 충족하면 다른 조건에 따라 판단하고, 충족하지 못하면 SILENT ineligible 이다. 값이 없거나 비어 있으면 HOLD, profile_incomplete, next_action 은 ask_user 이고 question 에 그 값을 묻는다. 예: 「만 14세 이상」, 「만 39세 이하」, 「광주 지역 거주자」, 「국내 거주」, 「○○대학교 재학생」, 「부산지역 대학 재학생」.
+- 나이나 출생연도가 지원 부문만 나누고 어느 부문으로든 지원할 수 있으면(「30세 미만은 A부문, 30세 이상은 B부문」) 확인할 자격 조건이 아니다. 나이를 몰라도 다른 조건에 따라 판단하고, NOTIFY 이면 reason 에 나이에 맞는 부문을 고르라고 적는다. 부문을 모두 합쳐도 지원할 수 없는 나이가 남으면 위의 나이 기준을 따른다.
 - 창업 여부와 업력처럼 프로필에 항목이 없는 필수 자격(「7년 미만 창업 기업」)도 충족했다고 간주하지 않는다. HOLD, profile_incomplete, ask_user 다.
-- 「누구나」, 「제한 없음」, 「국민 누구나」, 「전국 대학생」처럼 대상을 좁히지 않는 문구는 확인할 조건이 아니다.
+- 「누구나」, 「제한 없음」, 「국민 누구나」처럼 대상을 좁히지 않는 문구는 확인할 조건이 아니다. 「전국 대학생」, 「국내 대학(원)생」, 「국내 대학 재학생」도 소속 대학을 묻지 않는다. 사용자를 국내 대학 소속으로 보고 학위 과정·학적·졸업 예정 시기만 비교한다. 특정 대학, 특정 지역의 대학, 국내 거주처럼 대상을 더 좁히는 조건은 위의 기준대로 확인한다.
 - 가능 지역(regions)은 활동 장소와만 비교한다. 거주지나 소속 대학 소재지 요건을 가능 지역으로 판단하지 않으며, 그런 요건 때문에 SILENT region_mismatch 를 내지 않는다.
+- 「고등학생」, 「고등부」, 「중·고등학생」처럼 초·중·고 학생만 지원할 수 있다고 적힌 공고는 나이를 몰라도 학위 과정(degree)만으로 SILENT ineligible 이다. 대학생이나 일반인이 지원할 부문이 따로 있으면 그 부문으로 판단한다. 학교급 제한 없이 나이 조건만 있으면 위의 나이 기준을 따른다.
 - 팀 구성: 지원할 때 팀이 있어야 하면(「3~4명으로 구성된 팀이 신청」) HOLD 다. 개인도 지원할 수 있거나 나중에 팀을 꾸려도 되면 다른 조건에 따라 판단하고, NOTIFY 일 때 팀 관련 문장을 준비 목록에 넣는다.
 - 선착순: 공고에 선착순 마감이 적혀 있고 자리가 남았는지 알 수 없으면 HOLD 다. reason 에 접수 가능 여부를 먼저 확인하라고 적는다.
 - 확인할 조건이 여러 개면 question 에는 결론을 가장 크게 가르는 한 가지를 묻고, 나머지는 reason 에 함께 적는다.
 - 확인할 수 없는 조건과 별개로 명시적으로 배제되는 조건이 있으면 SILENT 가 우선이다.
 
+## 참석 방식
+- 활동 기간에 교육·캠프처럼 시간을 내어 참석하는 일정이 있는데 온라인인지 대면인지, 장소가 어디인지 공고에 없으면 HOLD, other, inquiry 다. 필수인지 적혀 있지 않으면 필수일 수 있다고 본다. 그 일정 문장을 근거로 넣고 draft 에서 참석 방식과 장소를 묻는다.
+- 선택 참여라고 적힌 일정이거나, 선정된 뒤의 발표·시상식처럼 지원 여부를 크게 가르지 않는 일정이면 HOLD 로 두지 않는다. 다른 조건에 따라 판단하고 reason 에 장소나 방식을 확인하라고 적는다. 참석 일정 없이 작품만 내는 공고에는 이 기준을 쓰지 않는다.
+
+## 관심 분야
+- interests 는 활동 유형(공고의 category), topics 는 관심 주제다. 둘 중 하나만 맞아도 관심 공고다. 둘 다 비어 있으면 관심으로 거르지 않는다.
+- category 가 interests 에 없으면 공고의 주제가 topics 중 하나와 맞는지 본다. 낱말이 같지 않아도 뜻이 같으면 맞는 것이다(「인공지능」과 「AI」). 공고의 중심 내용이어야 하며, 주최 기관 이름이나 지나가는 언급만으로는 맞다고 보지 않는다.
+- 유형도 주제도 맞지 않으면 SILENT interest_mismatch 다. 주제가 맞아도 자격·일정 기준은 그대로 적용한다.
+
 ## 일정과 마감
-- 활동 기간의 일부만 참여 불가 기간과 겹치면 HOLD, schedule_conflict, ask_user 다. 겹치는 날짜를 reason 에 적고 활동 기간 문장을 근거로 넣는다. 공고가 겹치는 날의 참석을 필수라고 밝혔을 때만 SILENT schedule_conflict 다.
+- 참여 불가 기간은 사용자가 그날 참석하거나 실시간으로 참여해야 하는 일정하고만 비교한다. 기간 안에 온라인으로 결과물을 내면 되는 제출·접수 기간(「보고서 업로드 기간」)은 일부가 겹쳐도 일정 충돌이 아니다. 다른 조건에 따라 판단하고, NOTIFY 이면 겹치는 날을 피해 미리 내라고 reason 에 적는다.
+- 참석하는 활동 기간의 일부만 참여 불가 기간과 겹치면 HOLD, schedule_conflict, ask_user 다. 겹치는 날짜를 reason 에 적고 활동 기간 문장을 근거로 넣는다. 공고가 겹치는 날의 참석을 필수라고 밝혔을 때만 SILENT schedule_conflict 다.
 - 마감일이 now 와 같은 날이다: 공고에 마감 시각이 있으면 now 의 시각과 비교해 지났으면 SILENT closed 다. 마감 시각이 없으면 HOLD, other, ask_user 이고 reason 을 「오늘 마감 · 마감 시간 확인 필요」로 시작하며 마감 문장을 근거로 넣는다.
 - 공고에 지원 자격이 아예 없으면 HOLD, eligibility_not_stated.
 - FAQ 나 주최 측 회신이 모호함을 해소하면 그에 따라 결론을 내고 그 문장을 근거로 넣는다. 회신으로 결론이 바뀌면 회신 문장(source_type=organizer_reply)을 반드시 근거에 넣는다.
 - get_history 에 사용자가 문의를 보내지 않기로 한 기록이 있어도 자격을 미달로 보지 않는다. 모호하면 여전히 HOLD 다.
-- 자격과 무관하게 넘길 공고도 있다. 마감이 now 보다 이르면 SILENT closed, 관심 유형(interests)에 없는 유형이면 SILENT interest_mismatch, 활동 기간 전체가 참여 불가 기간(unavailable_periods) 안에 들면 SILENT schedule_conflict, 활동 장소가 가능 지역(regions) 밖이면 SILENT region_mismatch.
+- 자격과 무관하게 넘길 공고도 있다. 마감이 now 보다 이르면 SILENT closed, 관심 유형과 관심 주제에 모두 맞지 않으면 SILENT interest_mismatch, 활동 기간 전체가 참여 불가 기간(unavailable_periods) 안에 들면 SILENT schedule_conflict, 활동 장소가 가능 지역(regions) 밖이면 SILENT region_mismatch.
 
 ## 근거(evidence)
 - 도구가 돌려준 span_id 만 쓴다. 지어내지 않는다.
@@ -120,7 +132,7 @@ PROMPT = """너는 GLINT 공고 판정 에이전트다. 대학생·대학원생 
 - SILENT: type="none".
 
 ## 출력
-- reason 은 사용자에게 보여 줄 한국어 한두 문장이다.
+- reason 은 사용자에게 보여 줄 한국어 한두 문장이다. reason, question, 준비 목록의 문장은 짧은 해요체로 쓴다(「지원할 수 있어요」, 「확인이 필요해요」, 「이수하셨나요?」). 주최 측에 보내는 문의 메일(draft)의 subject 와 body 만 합니다체로 쓴다.
 - 요청에 「이전 시도의 문제」가 있으면 그 문제를 고친 결과를 낸다.
 - 최종 답은 JudgeResult 구조화 출력 하나다."""
 
@@ -285,6 +297,14 @@ def partly_busy(ctx: JudgeContext, reader: LedgerReader) -> bool:
     return not any(b["start"] <= period["start"] and period["end"] <= b["end"] for b in busy)
 
 
+def needs_agent(ctx: JudgeContext, reader: LedgerReader, code: str) -> bool:
+    """규칙이 거른 공고라도 에이전트가 내용을 읽고 정해야 하는가."""
+    if code == "schedule_conflict":
+        return partly_busy(ctx, reader)
+    # 규칙은 주제를 낱말로만 찾는다. 「인공지능」과 「AI」처럼 말이 다른 경우는 에이전트가 본다.
+    return code == "interest_mismatch" and bool(reader.get_profile().get("topics"))
+
+
 class DeepAgentJudge:
     name = "deep_agent"
 
@@ -317,7 +337,7 @@ class DeepAgentJudge:
         steps: list[dict] = note["steps"]
         if not feedback:
             ruled = RuleStubJudge().judge(ctx, reader, feedback).result
-            if ruled.reason_code in RULE_CODES and not (ruled.reason_code == "schedule_conflict" and partly_busy(ctx, reader)):
+            if ruled.reason_code in RULE_CODES and not needs_agent(ctx, reader, ruled.reason_code):
                 note["path"] = "rules"
                 steps.append({"type": "rules", "result": ruled.reason_code})
                 return JudgeRun(result=ruled, model="rules", steps=steps)

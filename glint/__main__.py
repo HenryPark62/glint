@@ -103,9 +103,11 @@ def main() -> int:
         print(f"\n{sum(c.ok for c in checks)}/{len(checks)} 통과")
         return 0 if all(c.ok for c in checks) else 1
 
-    res = evaluate(judge, args.events, args.expected, args.profile)
-    for x in res["rows"]:
-        print(f"{'일치' if x['match'] else '다름'}  {x['event_id']}  기대 {x['expected']:<7} 실제 {x['actual']:<7} {x['reason']}")
+    def show(x: dict, n: int, total: int) -> None:  # 한 건이 끝날 때마다 바로 보여 준다
+        mark = "일치" if x["match"] else "다름"
+        print(f"[{n:>2}/{total}] {mark}  {x['event_id']}  기대 {x['expected']:<7} 실제 {x['actual']:<7} {x['reason']}", flush=True)
+
+    res = evaluate(judge, args.events, args.expected, args.profile, on_row=show)
     print(
         f"\n전체 일치 {res['matched']}/{res['total']} · "
         f"침묵 대상 중 오알림 {res['false_alert']}/{res['silent_total']} · "
