@@ -352,11 +352,11 @@ summary { min-height: 44px; display: flex; align-items: center; color: var(--ink
 .name { font-weight: 600; text-align: start; }
 @media (hover: hover) { .name:hover { color: var(--primary); text-decoration: underline; text-underline-offset: 4px; } }
 
-/* --- 시연 조작: 맨 아래 점선 띠. 공고를 받는 동안 쓰도록 화면 아래에 붙어 있다 --------------------- */
+/* --- 시연 조작: 페이지 맨 끝의 점선 띠(시안 B). 화면 아래에 붙어 있지 않아 위 칸을 가리지 않는다 ------ */
 .bar {
-  position: sticky; bottom: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px;
+  position: static; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px;
   min-height: 52px; padding: 6px var(--side) calc(6px + env(safe-area-inset-bottom));
-  border-top: 1px dashed var(--edge); background: #fffffff0; color: var(--ink-2); font-size: 13px;
+  margin-top: 32px; border-top: 1px dashed var(--edge); background: #ffffffb3; color: var(--ink-2); font-size: 13px;
 }
 .bar:empty { display: none; }
 .bar .clock { display: flex; align-items: center; gap: 10px; white-space: nowrap; }

@@ -973,14 +973,14 @@ function tabs() {
     });
   }, { passive: true });
 
-  // 아래에 떠 있는 막대(넓은 화면은 시연 조작, 휴대폰은 탭)의 높이. 안내를 그 위에 띄우고, 바뀐 티켓으로 옮겨 갈 때 쓴다
+  // 휴대폰 아래에 떠 있는 탭 막대의 높이. 안내를 그 위에 띄우고, 바뀐 티켓으로 옮겨 갈 때 쓴다.
+  // 넓은 화면의 시연 조작은 페이지 맨 끝에 있어서 가리는 것이 없다
   const measure = () => {
     const phone = getComputedStyle(nav).display !== "none";
-    const h = phone ? nav.offsetHeight + 12 : $("bar").offsetHeight;
+    const h = phone ? nav.offsetHeight + 12 : 0;
     document.documentElement.style.setProperty("--dock", `${h}px`);
   };
   const dock = new ResizeObserver(measure);
-  dock.observe($("bar"));
   dock.observe(nav);
 
   for (const a of links) {
