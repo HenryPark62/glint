@@ -30,15 +30,20 @@ from .judge.limit import with_daily_limit
 from .ledger import Ledger
 from .pipeline import Pipeline
 from .replay import DATASETS as ALL_DATASETS
-from .replay import PREBUILT, ROOT, SAMPLE_EVENTS, SAMPLE_PROFILE, Replayer, build_seed, seed_matches
+from .replay import PREBUILT, ROOT, SAMPLE_EVENTS, SAMPLE_PROFILE, Replayer, build_seed, event_files, seed_matches
 from .schema import Notice, NoticePayload, Profile
 
 EVENTS = os.environ.get("GLINT_EVENTS", str(SAMPLE_EVENTS))
 PROFILE = os.environ.get("GLINT_PROFILE", str(SAMPLE_PROFILE))
-# 화면에서 바꿔 볼 수 있는 공고 묶음: 이름, 이벤트, 프로필. 처음 온 사람은 첫 번째 것을 받는다
+# 화면에서 바꿔 볼 수 있는 공고 묶음: 이름, 이벤트 파일들, 프로필. 처음 온 사람은 첫 번째 것을 받는다.
+# 없는 파일은 빼고 싣고, 하나도 없으면 그 묶음을 보여 주지 않는다
 DATASETS = {
     "sample": (ALL_DATASETS["sample"][0], EVENTS, PROFILE),
-    **{k: (label, str(e), str(p)) for k, (label, e, p) in ALL_DATASETS.items() if k != "sample" and Path(e).exists()},
+    **{
+        k: (label, tuple(str(f) for f in files), str(p))
+        for k, (label, e, p) in ALL_DATASETS.items()
+        if k != "sample" and (files := [f for f in event_files(e) if f.exists()])
+    },
 }
 SESSIONS = Path(os.environ.get("GLINT_SESSIONS", ROOT / "var" / "sessions"))
 WEB = ROOT / "web"

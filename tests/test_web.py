@@ -154,9 +154,9 @@ def test_switch_to_real_notices_and_back(visitor):
     s = c.get("/api/state").json()
     assert s["dataset"] == "sample" and s["datasets"] == {"sample": "시연 예제", "field": "실제 공고"}
     s = act(c, "dataset", dataset="field")["state"]
-    assert s["dataset"] == "field" and len(s["week"]) == 30 and not s["replay"]["can_step"]
+    assert s["dataset"] == "field" and len(s["week"]) == 51 and not s["replay"]["can_step"]
     s = act(c, "reset")["state"]
-    assert s["dataset"] == "field" and s["replay"] == {**s["replay"], "done": 0, "total": 30}
+    assert s["dataset"] == "field" and s["replay"] == {**s["replay"], "done": 0, "total": 51}
     assert act(c, "step")["judged"][0]["title"] == "ax해커톤 1기"
     s = act(c, "dataset", dataset="sample")["state"]
     assert s["dataset"] == "sample" and len(s["week"]) == 12
@@ -178,7 +178,7 @@ def test_server_copies_a_prebuilt_ledger_instead_of_judging(visitor, tmp_path, m
     s = c.get("/api/state").json()
     assert s["dataset"] == "sample" and len(s["week"]) == 12
     s = act(c, "dataset", dataset="field")["state"]
-    assert s["dataset"] == "field" and len(s["week"]) == 30 and calls == []
+    assert s["dataset"] == "field" and len(s["week"]) == 51 and calls == []
     for db_path in ledgers(tmp_path):
         with Ledger(db_path, readonly=True) as db:
             assert db.get_meta("marker") == "field"

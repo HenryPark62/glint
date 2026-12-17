@@ -132,7 +132,7 @@ GLINT는 반짝이는 빛이라는 뜻입니다. 전공과 역량이 다른 다�
 3. ‘처음부터 다시 보기’를 누르면 벽이 비고, 공고를 하나씩 받아 볼 수 있습니다.
 4. ‘내 프로필’에서 졸업 예정 시기를 바꾸고 ‘저장하고 추천 업데이트’를 눌러 보세요. 마감 전 공고를 새 조건으로 다시 판단합니다. 같은 창의 ‘부르는 이름’을 바꾸면 맨 위 인사가 바뀝니다.
 5. 단톡방에서 받은 공고는 맨 위 ‘공고 넣기’(휴대폰은 활동 기록 칸 맨 위)를 눌러 그대로 붙여 넣고, PDF 공고문은 같은 창의 ‘PDF 올리기’를 누르거나 화면에 끌어다 놓아 보세요.
-6. 맨 아래 시연 줄의 ‘실제 공고로 보기’를 누르면 권인석 님이 모은 실제 공고 30건으로 바뀝니다. 판단은 아직 임시 키워드 규칙이 해서, 자격 확인 필요 없이 알림과 제외된 공고만 나옵니다.
+6. 맨 아래 시연 줄의 ‘실제 공고로 보기’를 누르면 권인석 님(30건)과 마란신 님(21건)이 모은 실제 공고 51건으로 바뀝니다. 판단은 아직 임시 키워드 규칙이 해서, 자격 확인 필요 없이 알림과 제외된 공고만 나옵니다.
 
 ## 공고 하나가 처리되는 과정
 
@@ -173,7 +173,8 @@ py -3.11 -m venv .venv
 .venv\Scripts\python -m glint scenarios     # 시연 시나리오 8개
 .venv\Scripts\python -m glint eval          # 예제 공고의 기대 결과와 비교
 .venv\Scripts\python -m glint check-data data\events.sample.jsonl   # 공고 데이터 형식 점검
-.venv\Scripts\python -m glint eval --events data\field\events.jsonl --expected data\field\events.expected.jsonl --profile data\field\profile.json   # 실제 공고 30건
+.venv\Scripts\python -m glint eval --events data\field\events.jsonl --expected data\field\events.expected.jsonl --profile data\field\profile.json   # 실제 공고 30건 (권인석)
+.venv\Scripts\python -m glint eval --events data\field\malanxin21.jsonl --expected data\field\malanxin21.expected.jsonl --profile data\field\profile.json   # 실제 공고 21건 (마란신)
 ```
 
 실제 모델(Gemini, Claude)로 판정기를 돌리는 방법은 [docs/판정기_실행_가이드.md](docs/판정기_실행_가이드.md)에, 화면 색과 로고 기준은 [docs/디자인_가이드.md](docs/디자인_가이드.md)에 있습니다.
@@ -208,12 +209,12 @@ py -3.11 -m venv .venv
 | `glint/verify.py` | 근거 확인 |
 | `glint/pdf.py` | PDF 공고에서 글 꺼내기 |
 | `glint/replay.py` | 예제 공고를 시간 순서대로 흘려보내기 |
-| `data/` | 시연 예제 공고와 프로필. `data/field/`에는 권인석 님이 모은 실제 공고 30건, 개발 세트 20건과 기대 결과 |
+| `data/` | 시연 예제 공고와 프로필. `data/field/`에는 권인석 님이 모은 실제 공고 30건과 개발 세트 20건, 마란신 님이 모은 실제 공고 21건(`malanxin21.jsonl`)과 기대 결과. 화면의 ‘실제 공고’는 두 묶음을 받은 시각 순서로 합친 51건입니다 |
 | `docs/` | 팀에서 쓰는 데이터 형식 문서, 판정기 실행 가이드와 구현 명세, 디자인 가이드, 설명서 자료 초안, README 그림 |
 
 ## 아직 못 하는 것
 
-- 공고를 직접 수집하지 않습니다. 예제 공고를 받거나, 원문을 붙여 넣거나, PDF를 올려야 합니다. 시연 예제는 지어낸 공고이고, 실제 공고 30건은 원문 전체가 아니라 제목, 기관, 자격 문구, 마감·일정·장소만 옮긴 것입니다.
+- 공고를 직접 수집하지 않습니다. 예제 공고를 받거나, 원문을 붙여 넣거나, PDF를 올려야 합니다. 시연 예제는 지어낸 공고이고, 실제 공고 51건은 원문 전체가 아니라 제목, 기관, 자격 문구, 마감·일정·장소만 옮긴 것입니다.
 - Agent에게 질문할 수는 없습니다. 공고 넣기 창은 공고 글만 받습니다.
 - 메일은 실제로 나가지 않고, 주최 측 회신도 미리 준비한 것입니다.
 - 키워드 규칙이 판단하는 동안은 예제와 비슷한 문장만 알아봅니다. 이 상태의 일치 건수를 성능으로 볼 수는 없습니다.

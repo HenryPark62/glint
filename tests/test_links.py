@@ -14,7 +14,7 @@ from glint import web
 from glint.evaluate import evaluate
 from glint.judge.stub import RuleStubJudge
 from glint.ledger import Ledger
-from glint.replay import FIELD_EVENTS, SAMPLE_EVENTS, SAMPLE_PROFILE, Replayer, load_events
+from glint.replay import FIELD_EVENTS, MALANXIN_EVENTS, SAMPLE_EVENTS, SAMPLE_PROFILE, Replayer, load_events
 
 # 예시용으로 남겨 둔 이름(RFC 2606, 6761). 눌러도 실제 신청 페이지로 가지 않는다
 RESERVED = ("example.com", "example.org", "example.net", "localhost")
@@ -43,8 +43,9 @@ def test_demo_notices_have_no_made_up_application_page():
     assert len(urls) == 12 and all(u is None for u in urls.values()), urls
 
 
-def test_real_notices_link_to_real_sites():
-    urls = notice_urls(FIELD_EVENTS)
+@pytest.mark.parametrize("path", [FIELD_EVENTS, MALANXIN_EVENTS], ids=["권인석 30건", "마란신 21건"])
+def test_real_notices_link_to_real_sites(path):
+    urls = notice_urls(path)
     assert any(urls.values()) and all(is_real(u) for u in urls.values() if u), urls
 
 

@@ -92,7 +92,7 @@ def test_seed_command_writes_both_ledgers(tmp_path, monkeypatch, capsys):
     for key in DATASETS:
         with Ledger(tmp_path / f"{key}.db", readonly=True) as db:
             assert db.get_meta("dataset") == key and db.get_meta("judge") == "stub"
-    assert "실제 공고: 이벤트 30건" in capsys.readouterr().out
+    assert "실제 공고: 이벤트 51건" in capsys.readouterr().out
 
 
 def test_screen_says_when_the_day_is_used_up(tmp_path, monkeypatch):

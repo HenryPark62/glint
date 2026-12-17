@@ -6,7 +6,7 @@ import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator, Optional
+from typing import Iterator, Optional, Sequence, Union
 
 from .judge import Judge
 from .ledger import Ledger
@@ -19,21 +19,42 @@ SAMPLE_PROFILE = ROOT / "data" / "profile.sample.json"
 # 권인석 님이 모은 실제 공고 30건. 원문 전체가 아니라 제목, 기관, 자격 문구, 마감·일정·장소를 옮긴 것이다 (data/field/README.md)
 FIELD_EVENTS = ROOT / "data" / "field" / "events.jsonl"
 FIELD_PROFILE = ROOT / "data" / "field" / "profile.json"
-# 화면에서 바꿔 볼 수 있는 공고 묶음: 이름, 이벤트, 프로필
-DATASETS = {"sample": ("시연 예제", SAMPLE_EVENTS, SAMPLE_PROFILE), "field": ("실제 공고", FIELD_EVENTS, FIELD_PROFILE)}
+# 마란신 님이 모은 실제 공고 21건. 기대 결과(malanxin21.expected.jsonl)도 같은 프로필(profile.json) 기준이다
+MALANXIN_EVENTS = ROOT / "data" / "field" / "malanxin21.jsonl"
+# 화면에서 바꿔 볼 수 있는 공고 묶음: 이름, 이벤트 파일(여럿이면 받은 시각 순서로 합친다), 프로필
+DATASETS = {
+    "sample": ("시연 예제", SAMPLE_EVENTS, SAMPLE_PROFILE),
+    "field": ("실제 공고", (FIELD_EVENTS, MALANXIN_EVENTS), FIELD_PROFILE),
+}
 # 공고 묶음을 미리 끝까지 판정해 둔 장부. python -m glint seed 로 만든다
 PREBUILT = ROOT / "data" / "seed"
 DEFAULT_DB = ROOT / "var" / "ledger.db"
 
 
-def load_events(path: str | Path) -> list[Event]:
+EventFiles = Union[str, Path, Sequence[Union[str, Path]]]
+
+
+def event_files(events: EventFiles) -> list[Path]:
+    """이벤트 파일 하나 또는 여러 개를 목록으로."""
+    return [Path(events)] if isinstance(events, (str, Path)) else [Path(p) for p in events]
+
+
+def load_events(path: EventFiles) -> list[Event]:
+    """파일이 여럿이면 이어 붙이고 받은 시각(at) 순서로 놓는다. 같은 시각이면 파일 순서를 지킨다."""
+    files = event_files(path)
     events = []
-    for i, line in enumerate(Path(path).read_text(encoding="utf-8-sig").splitlines(), 1):
-        if line.strip():
-            try:
-                events.append(Event.model_validate_json(line))
-            except ValueError as e:
-                raise ValueError(f"{Path(path).name} {i}번째 줄: {e}") from e
+    for f in files:
+        for i, line in enumerate(f.read_text(encoding="utf-8-sig").splitlines(), 1):
+            if line.strip():
+                try:
+                    events.append(Event.model_validate_json(line))
+                except ValueError as e:
+                    raise ValueError(f"{f.name} {i}번째 줄: {e}") from e
+    if len(files) > 1:
+        events.sort(key=lambda e: e.at)
+        ids = [e.event_id for e in events]
+        if dup := sorted({x for x in ids if ids.count(x) > 1}):
+            raise ValueError(f"여러 파일에 같은 event_id 가 있습니다: {', '.join(dup)}")
     return events
 
 
@@ -54,7 +75,7 @@ class Replayer:
         self.db = ledger
         self.pipeline = Pipeline(ledger, judge)
 
-    def reset(self, events: str | Path = SAMPLE_EVENTS, profile: str | Path | Profile = SAMPLE_PROFILE) -> None:
+    def reset(self, events: EventFiles = SAMPLE_EVENTS, profile: str | Path | Profile = SAMPLE_PROFILE) -> None:
         """장부를 비우고 처음 상태로 되돌린다. 같은 데이터면 언제나 같은 시작점이 된다."""
         loaded = load_events(events)  # 파일에 문제가 있으면 장부를 지우기 전에 멈춘다
         p = profile if isinstance(profile, Profile) else load_profile(profile)
@@ -62,7 +83,7 @@ class Replayer:
         self.db.clear()
         with self.db.tx():
             self.db.set_meta("clock", start)
-            self.db.set_meta("events_path", str(events))
+            self.db.set_meta("events_path", " + ".join(str(f) for f in event_files(events)))
             self.db.add_profile(p, start)
             for e in loaded:
                 self.db.add_event(e, "replay")
@@ -101,15 +122,15 @@ class Replayer:
         return True
 
 
-def fingerprint(events: str | Path, profile: str | Path) -> str:
-    """공고 묶음의 내용 확인값. 데이터 파일이 한 글자라도 바뀌면 달라진다. 줄바꿈 방식(CRLF·LF) 차이는 무시한다."""
+def fingerprint(events: EventFiles, profile: str | Path) -> str:
+    """공고 묶음의 내용 확인값. 데이터 파일이 한 글자라도 바뀌거나 파일이 늘면 달라진다. 줄바꿈 방식(CRLF·LF) 차이는 무시한다."""
     h = hashlib.sha256()
-    for path in (events, profile):
+    for path in (*event_files(events), profile):
         h.update(Path(path).read_bytes().removeprefix(b"\xef\xbb\xbf").replace(b"\r\n", b"\n"))
     return h.hexdigest()[:16]
 
 
-def build_seed(path: str | Path, events: str | Path, profile: str | Path, judge: Judge, dataset: str = "") -> list[Step]:
+def build_seed(path: str | Path, events: EventFiles, profile: str | Path, judge: Judge, dataset: str = "") -> list[Step]:
     """공고 묶음을 끝까지 판정한 장부를 만든다. 어떤 묶음을 어떤 판정기로 판정했는지 meta 에 적는다."""
     with Ledger(path) as db:
         r = Replayer(db, judge)
@@ -122,7 +143,7 @@ def build_seed(path: str | Path, events: str | Path, profile: str | Path, judge:
     return steps
 
 
-def seed_matches(path: str | Path, events: str | Path, profile: str | Path, judge_name: str) -> bool:
+def seed_matches(path: str | Path, events: EventFiles, profile: str | Path, judge_name: str) -> bool:
     """미리 판정해 둔 장부를 그대로 써도 되는지: 같은 데이터를 같은 판정기로 판정했을 때만."""
     if not Path(path).exists():
         return False
