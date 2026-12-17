@@ -1,0 +1,28 @@
+{
+  "degree": "학부",
+  "status": "재학",
+  "expected_graduation": "2027-02",
+  "major": "산업공학",
+  "interests": [
+    "AI",
+    "해커톤",
+    "창업"
+  ],
+  "unavailable_periods": [
+    {
+      "start": "2027-01-18",
+      "end": "2027-01-22"
+    }
+  ],
+  "regions": [
+    "서울",
+    "인천",
+    "경기",
+    "온라인"
+  ],
+  "blocked_types": [],
+  "university": "한국항공대학교",
+  "age": 23,
+  "nationality": "대한민국",
+  "residence": "경기"
+}

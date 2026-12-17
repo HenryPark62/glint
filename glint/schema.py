@@ -75,7 +75,8 @@ class Profile(Strict):
     status: Literal["재학", "휴학", "졸업", "수료"]
     expected_graduation: Optional[str] = Field(None, description="YYYY-MM. 미정이면 None")
     major: str = ""
-    interests: list[str] = []
+    interests: list[str] = Field([], description="관심 활동 유형(공고의 category 와 같은 말)")
+    topics: list[str] = Field([], description="관심 주제(예: AI, 의료). 유형이나 주제 중 하나만 맞아도 관심 공고로 본다")
     unavailable_periods: list[Period] = []
     regions: list[str] = Field([], description="비어 있으면 지역 제한 없음. '온라인' 포함 가능")
     blocked_types: list[str] = []
@@ -83,6 +84,14 @@ class Profile(Strict):
     age: Optional[int] = Field(None, ge=1, le=120, description="만 나이. 모르면 None")
     residence: Optional[str] = Field(None, max_length=20, description="거주 지역(예: 서울). 국내에 살지 않으면 '해외'. 모르면 None")
     school: Optional[str] = Field(None, max_length=60, description="소속 대학 이름. 모르면 None")
+
+    @field_validator("topics")
+    @classmethod
+    def _clean_topics(cls, v: list[str]) -> list[str]:
+        topics = list(dict.fromkeys(t.strip() for t in v if t.strip()))
+        if len(topics) > 10 or any(len(t) > 20 for t in topics):
+            raise ValueError("관심 주제는 10개까지, 하나에 20자까지 적을 수 있습니다")
+        return topics
 
     @field_validator("residence", "school")
     @classmethod
