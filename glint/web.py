@@ -217,12 +217,81 @@ def state(db: Ledger) -> dict:
         "cards": cards,
         "silent": silent,
         "counts": screen_counts(cards, silent),
-        "feed": db.feed(),
+        "feed": feed(db),
         "profile": db.profile()[1].model_dump(mode="json"),
         "nickname": db.get_meta("nickname", DEFAULT_NICKNAME),
         # 이 장부에 이름을 저장한 적이 있는지. 없으면 화면이 브라우저에 적어 둔 이름을 한 번 되살려 보낸다(app.js)
         "nickname_saved": _saved_nickname(db) is not None,
     }
+
+
+# --- 활동 기록의 「판단 과정」 ----------------------------------------------------------
+# 판정기가 장부(attempts.steps)에 남긴 단계를 화면에 보낼 만큼만 줄인다. 도구에 넘긴 인자와 읽은 글은 보내지 않는다.
+
+# 오류 문장에 API 키처럼 보이는 글자가 섞여 와도 화면으로 내보내지 않는다
+_SECRET = re.compile(r"(AIza[0-9A-Za-z_\-]{20,}|sk-[A-Za-z0-9_\-]{16,}|lsv2_[A-Za-z0-9_]{16,}|(?:key|token)=[^&\s]+)", re.I)
+
+
+def _problem(text: Any) -> str:
+    # 판정기 예외는 「RuntimeError: 모델 요청 상한…」처럼 저장된다. 화면에는 뒤의 설명만 쓴다
+    text = re.sub(r"^[A-Za-z_][\w.]*(?:Error|Exception|Timeout\w*): ", "", _SECRET.sub("•••", str(text)))
+    return text if len(text) <= 160 else text[:159] + "…"
+
+
+def _step_view(s: Any) -> dict:
+    if not isinstance(s, dict):
+        return {"type": "other"}
+    kind = s.get("type")
+    if kind == "rules":
+        return {"type": "rules", "result": str(s.get("result"))[:40]}
+    if kind == "model_request":
+        return {"type": "model_request"}
+    if kind == "tool":
+        view = {"type": "tool", "name": str(s.get("name"))[:40], "ok": bool(s.get("ok"))}
+        return view if view["ok"] else {**view, "refused": _problem(s.get("refused") or "")}
+    if kind == "answer":
+        return {"type": "answer", "decision": s.get("decision"), "reason_code": s.get("reason_code")}
+    return {"type": "other"}
+
+
+def judge_trail(runs: list[dict]) -> Optional[dict]:
+    """판단 하나에 판정기를 부른 시도들. 시도마다 거친 단계와 근거 검증 결과, 전체 모델 요청 수와 토큰.
+
+    steps 가 없는 시도(임시 키워드 규칙)는 steps 를 None 으로 둔다. 화면은 그때 「규칙으로 판단」 한 줄만 쓴다.
+    """
+    if not runs:
+        return None
+    tries, requests = [], 0
+    for a in runs:
+        steps = a["steps"] if isinstance(a.get("steps"), list) else None
+        requests += sum(1 for s in steps or [] if isinstance(s, dict) and s.get("type") == "model_request")
+        tries.append({
+            "judge": a["judge"],
+            "ok": bool(a["ok"]),
+            "answered": a["result"] is not None,  # 답을 받았는가. 없으면 판정 중에 오류가 났다
+            "steps": None if steps is None else [_step_view(s) for s in steps],
+            "problem": _problem(a["errors"][0]) if a["errors"] else None,
+        })
+    tokens = [a[k] for a in runs for k in ("input_tokens", "output_tokens") if a[k] is not None]
+    model = next((a["model"] for a in reversed(runs) if a["model"] and a["model"] != "rules"), None)
+    return {
+        "judge": runs[-1]["judge"],
+        "model": model,
+        "requests": requests,
+        "tokens": sum(tokens) if tokens else None,
+        "ms": sum(a["elapsed_ms"] or 0 for a in runs),
+        "tries": tries,
+    }
+
+
+def feed(db: Ledger) -> list[dict]:
+    """활동 기록. 판정기가 판단한 줄에는 「판단 과정」(how)을 붙인다."""
+    rows = db.feed()
+    runs = db.judge_runs(r["event_id"] for r in rows if r["kind"] == "judgment")
+    for r in rows:
+        if r["kind"] == "judgment":
+            r["how"] = judge_trail(runs.get((r["event_id"], r["opp_id"]), []))
+    return rows
 
 
 def screen_counts(cards: list[dict], silent: list[dict]) -> dict:
