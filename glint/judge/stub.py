@@ -61,7 +61,10 @@ class RuleStubJudge:
         period = Period(**notice["activity_period"]) if notice["activity_period"] else None
         deadline = date.fromisoformat(notice["deadline"]) if notice["deadline"] else None
         deadline_ev = find(r"마감|접수|모집\s*기간|신청\s*기간|까지", "deadline")[:1]
-        period_ev = find(r"(활동|대회|행사|프로그램|진행)\s*(기간|일정|일시)", "period")[:1]
+        # 「일정: …」처럼 활동 이름 없이 적힌 줄에서 기간을 읽은 공고도 그 줄을 근거로 든다(마란신 님 공고 M23)
+        period_ev = (
+            find(r"(활동|대회|행사|프로그램|진행)\s*(기간|일정|일시)", "period") or find(r"일정|일시", "period") or find(r"기간", "period")
+        )[:1]
 
         if deadline and deadline < date.fromisoformat(ctx.now[:10]):
             return silent("closed", f"접수가 {deadline}에 마감됐어요.", deadline_ev)

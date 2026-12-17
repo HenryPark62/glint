@@ -94,7 +94,7 @@ def test_feed_shows_how_each_notice_was_judged(visitor):
     first, repost = feed[0], feed[1]
     # 임시 키워드 규칙은 단계를 남기지 않는다. 화면은 「규칙으로 판단」 한 줄을 쓴다
     assert first["how"]["judge"] == "stub" and first["how"]["requests"] == 0
-    assert first["how"]["tries"] == [{"judge": "stub", "ok": True, "answered": True, "steps": None, "problem": None}]
+    assert first["how"]["tries"] == [{"judge": "stub", "ok": True, "answered": True, "steps": None, "problem": None, "run_id": None}]
     # 이미 본 공고는 판정기를 부르기 전에 걸러서 판단 과정이 없다
     assert repost["reason_code"] == "duplicate" and repost["how"] is None
     assert all("how" not in f for f in feed if f["kind"] != "judgment")
@@ -116,7 +116,8 @@ def test_feed_shows_deep_agent_steps_and_retries(visitor, monkeypatch):
             self.calls += 1
             if not feedback:
                 e = RuntimeError("모델 서버 오류 key=AIzaSyA-not-a-real-key-0123456789")
-                e.judge_trace = {"model": "gemini-test", "steps": [{"type": "rules", "result": "pass"}, {"type": "model_request", "n": 1}]}
+                e.judge_trace = {"run_id": "6f1c2d3e-0000-4000-8000-00000000000a", "model": "gemini-test",
+                                 "steps": [{"type": "rules", "result": "pass"}, {"type": "model_request", "n": 1}]}
                 raise e
             run = RuleStubJudge().judge(ctx, reader, feedback)
             steps = [
@@ -141,6 +142,16 @@ def test_feed_shows_deep_agent_steps_and_retries(visitor, monkeypatch):
     # 도구 인자와 읽은 글자 수는 화면에 보내지 않는다. 막은 도구는 이유를 남긴다
     assert ok["steps"][2] == {"type": "tool", "name": "read_notice", "ok": True}
     assert ok["steps"][4] == {"type": "tool", "name": "write_file", "ok": False, "refused": "write_file 은(는) 쓸 수 없습니다"}
+    # 시도마다 LangSmith 기록 ID 를 보낸다. 실패한 시도도 그때까지의 ID 가 있다
+    assert (failed["run_id"], ok["run_id"]) == ("6f1c2d3e-0000-4000-8000-00000000000a", "r-1")
+
+
+def test_judge_trail_sends_only_well_formed_run_ids():
+    base = {"judge": "deep_agent", "ok": 1, "result": "{}", "steps": [], "errors": [], "model": "m",
+            "input_tokens": None, "output_tokens": None, "elapsed_ms": 0}
+    ids = [web.judge_trail([{**base, "run_id": r}])["tries"][0]["run_id"]
+           for r in ("3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f", "<img src=x>", "a" * 65, None, 7)]
+    assert ids == ["3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f", None, None, None, None]
 
 
 def test_first_visit_shows_a_filled_wall(visitor):
@@ -154,9 +165,9 @@ def test_switch_to_real_notices_and_back(visitor):
     s = c.get("/api/state").json()
     assert s["dataset"] == "sample" and s["datasets"] == {"sample": "시연 예제", "field": "실제 공고"}
     s = act(c, "dataset", dataset="field")["state"]
-    assert s["dataset"] == "field" and len(s["week"]) == 30 and not s["replay"]["can_step"]
+    assert s["dataset"] == "field" and len(s["week"]) == 51 and not s["replay"]["can_step"]
     s = act(c, "reset")["state"]
-    assert s["dataset"] == "field" and s["replay"] == {**s["replay"], "done": 0, "total": 30}
+    assert s["dataset"] == "field" and s["replay"] == {**s["replay"], "done": 0, "total": 51}
     assert act(c, "step")["judged"][0]["title"] == "ax해커톤 1기"
     s = act(c, "dataset", dataset="sample")["state"]
     assert s["dataset"] == "sample" and len(s["week"]) == 12
@@ -178,7 +189,7 @@ def test_server_copies_a_prebuilt_ledger_instead_of_judging(visitor, tmp_path, m
     s = c.get("/api/state").json()
     assert s["dataset"] == "sample" and len(s["week"]) == 12
     s = act(c, "dataset", dataset="field")["state"]
-    assert s["dataset"] == "field" and len(s["week"]) == 30 and calls == []
+    assert s["dataset"] == "field" and len(s["week"]) == 51 and calls == []
     for db_path in ledgers(tmp_path):
         with Ledger(db_path, readonly=True) as db:
             assert db.get_meta("marker") == "field"

@@ -30,15 +30,20 @@ from .judge.limit import with_daily_limit
 from .ledger import Ledger
 from .pipeline import Pipeline
 from .replay import DATASETS as ALL_DATASETS
-from .replay import PREBUILT, ROOT, SAMPLE_EVENTS, SAMPLE_PROFILE, Replayer, build_seed, seed_matches
+from .replay import PREBUILT, ROOT, SAMPLE_EVENTS, SAMPLE_PROFILE, Replayer, build_seed, event_files, seed_matches
 from .schema import Notice, NoticePayload, Profile
 
 EVENTS = os.environ.get("GLINT_EVENTS", str(SAMPLE_EVENTS))
 PROFILE = os.environ.get("GLINT_PROFILE", str(SAMPLE_PROFILE))
-# 화면에서 바꿔 볼 수 있는 공고 묶음: 이름, 이벤트, 프로필. 처음 온 사람은 첫 번째 것을 받는다
+# 화면에서 바꿔 볼 수 있는 공고 묶음: 이름, 이벤트 파일들, 프로필. 처음 온 사람은 첫 번째 것을 받는다.
+# 없는 파일은 빼고 싣고, 하나도 없으면 그 묶음을 보여 주지 않는다
 DATASETS = {
     "sample": (ALL_DATASETS["sample"][0], EVENTS, PROFILE),
-    **{k: (label, str(e), str(p)) for k, (label, e, p) in ALL_DATASETS.items() if k != "sample" and Path(e).exists()},
+    **{
+        k: (label, tuple(str(f) for f in files), str(p))
+        for k, (label, e, p) in ALL_DATASETS.items()
+        if k != "sample" and (files := [f for f in event_files(e) if f.exists()])
+    },
 }
 SESSIONS = Path(os.environ.get("GLINT_SESSIONS", ROOT / "var" / "sessions"))
 WEB = ROOT / "web"
@@ -254,10 +259,14 @@ def _step_view(s: Any) -> dict:
     return {"type": "other"}
 
 
+RUN_ID = re.compile(r"[\w-]{1,64}")
+
+
 def judge_trail(runs: list[dict]) -> Optional[dict]:
     """판단 하나에 판정기를 부른 시도들. 시도마다 거친 단계와 근거 검증 결과, 전체 모델 요청 수와 토큰.
 
     steps 가 없는 시도(임시 키워드 규칙)는 steps 를 None 으로 둔다. 화면은 그때 「규칙으로 판단」 한 줄만 쓴다.
+    run_id 는 LangSmith 추적과 장부를 잇는 ID 다. 화면에서 복사해 LangSmith 에서 그 시도를 찾는다. 모양이 맞지 않으면 보내지 않는다.
     """
     if not runs:
         return None
@@ -271,6 +280,7 @@ def judge_trail(runs: list[dict]) -> Optional[dict]:
             "answered": a["result"] is not None,  # 답을 받았는가. 없으면 판정 중에 오류가 났다
             "steps": None if steps is None else [_step_view(s) for s in steps],
             "problem": _problem(a["errors"][0]) if a["errors"] else None,
+            "run_id": a["run_id"] if isinstance(a.get("run_id"), str) and RUN_ID.fullmatch(a["run_id"]) else None,
         })
     tokens = [a[k] for a in runs for k in ("input_tokens", "output_tokens") if a[k] is not None]
     model = next((a["model"] for a in reversed(runs) if a["model"] and a["model"] != "rules"), None)

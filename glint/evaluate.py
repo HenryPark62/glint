@@ -11,7 +11,7 @@ from typing import Callable, Optional
 from .judge import Judge
 from .ledger import Ledger
 from .normalize import clean_text, eligibility_spans, extract_deadline, extract_period, make_spans
-from .replay import Replayer, load_events
+from .replay import EventFiles, Replayer, load_events
 from .schema import ARRIVAL_TYPES, EventType, NoticePayload, Profile, ReplyPayload
 
 SHOWN = ("NOTIFY", "HOLD")
@@ -81,7 +81,7 @@ def evaluate(judge: Judge, events: str | Path, expected: str | Path, profile: st
     }
 
 
-def check_data(events: str | Path) -> list[str]:
+def check_data(events: EventFiles) -> list[str]:
     """공고 데이터를 재생하기 전에 흔한 실수를 찾는다. 빈 목록이면 문제 없음."""
     problems: list[str] = []
     seen: set[str] = set()

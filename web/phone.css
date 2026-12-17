@@ -51,8 +51,8 @@ button { font: inherit; border: 0; cursor: pointer; }
 }
 
 .info { grid-area: info; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; width: min(100%, 760px); }
-.brand { display: flex; align-items: center; gap: 8px; font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
-.brand img { flex: none; width: 34px; height: 34px; }
+.brand { display: flex; align-items: center; }
+.brand img { flex: none; display: block; width: auto; height: 36px; }
 .info h1 { flex: 1 1 auto; font-size: 17px; font-weight: 600; color: var(--ink-2); }
 .lead { display: none; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -70,8 +70,8 @@ button { font: inherit; border: 0; cursor: pointer; }
       radial-gradient(18% 36% at 55% 70%, color-mix(in srgb, var(--brand-sky) 24%, transparent), transparent 70%);
   }
   .info { display: grid; justify-items: start; gap: 0; justify-self: end; width: min(100%, 340px); }
-  .brand { margin-bottom: clamp(20px, 4vh, 40px); font-size: 26px; }
-  .brand img { width: 40px; height: 40px; }
+  .brand { margin-bottom: clamp(20px, 4vh, 40px); }
+  .brand img { height: 44px; }
   .info h1 { font-size: clamp(28px, 2.3vw, 40px); font-weight: 800; line-height: 1.25; letter-spacing: -0.02em; color: var(--ink); text-wrap: balance; }
   .lead { display: block; margin-top: 14px; font-size: 17px; color: var(--ink-2); text-wrap: balance; }
   .actions { margin-top: clamp(20px, 4vh, 32px); }

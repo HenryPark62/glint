@@ -556,7 +556,26 @@ function tryLines(t) {
   if (t.ok) out.push({ ico: "check", text: "근거 확인: 판단에 쓴 문장을 원문에서 찾았어요" });
   else if (t.answered) out.push({ ico: "x", text: `근거 확인: 원문에서 찾지 못했어요${t.problem ? ` · ${t.problem}` : ""}`, bad: true });
   else out.push({ ico: "minus", text: `판단하다 멈췄어요${t.problem ? ` · ${t.problem}` : ""}`, bad: true });
+  if (t.run_id) out.push({ ico: "link", run: t.run_id });
   return out;
+}
+
+/** LangSmith 기록 ID 한 줄. 화면에는 앞 8자리만 쓰고, 「복사」는 전체 ID를 복사한다. LangSmith 에서 이 시도의 추적을 찾을 때 쓴다 */
+function runLine(id) {
+  const code = el("code", { class: "run-id", title: id }, id.length > 12 ? `${id.slice(0, 8)}…` : id);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(id);
+      say("LangSmith 기록 ID를 복사했어요");
+    } catch {
+      // 복사를 막은 브라우저: 전체 ID를 보여 주고 골라 둔다
+      code.textContent = id;
+      getSelection().selectAllChildren(code);
+      say("ID를 골라 뒀어요. 길게 누르거나 Ctrl+C로 복사해 주세요");
+    }
+  };
+  return el("span", { class: "run" }, el("span", { class: "run-label" }, "LangSmith 기록"), code,
+    el("button", { type: "button", class: "copy-btn", "aria-label": `LangSmith 기록 ID ${id} 복사`, onclick: copy }, icon("copy"), "복사"));
 }
 
 /** 활동 기록 한 줄 아래의 「판단 과정」 펼치기 */
@@ -570,7 +589,7 @@ function how(f) {
     h.tries.length > 1 && el("li", { class: "try" }, `${i + 1}번째 시도${i ? " (다시 판단)" : ""}`),
     ...tryLines(t).map((x) => el("li", { class: x.bad ? "bad" : "" },
       el("span", { class: "step-ic", "aria-hidden": "true" }, icon(x.ico)),
-      el("span", {}, x.read ? `자료 읽기: ${x.read.join(" · ")}` : x.text))),
+      x.run ? runLine(x.run) : el("span", {}, x.read ? `자료 읽기: ${x.read.join(" · ")}` : x.text))),
   ]).filter(Boolean);
   const meta = [h.model, h.tokens != null && `토큰 ${thousands(h.tokens)}`, h.requests > 0 && h.ms >= 100 && `${(h.ms / 1000).toFixed(1)}초`].filter(Boolean);
   return el("div", { class: "how" },
