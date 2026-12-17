@@ -24,6 +24,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
+from . import cv as cvlib
 from . import pdf
 from .judge import load_judge
 from .judge.limit import with_daily_limit
@@ -149,7 +150,7 @@ def _original(db: Ledger, n: Notice, used: set[str]) -> list[dict]:
     return [x for x in [*out, {"text": n.raw_text[pos:], "used": False}] if x["text"]]
 
 
-def _card(db: Ledger, j: dict, today: date) -> dict:
+def _card(db: Ledger, j: dict, today: date, mine: Optional[dict]) -> dict:
     n = db.notice(j["opp_id"])
     draft = db.latest_draft(n.opp_id)
     used = {x["span_id"] for x in j["evidence"] if x["source_type"] == "notice" and x["version"] == n.version}
@@ -174,6 +175,8 @@ def _card(db: Ledger, j: dict, today: date) -> dict:
         "sources": db.sources(n.opp_id),
         "similar": [db.notice(c).title for c in similar],
         "timeline": [{k: t[k] for k in ("at", "kind", "code", "text", "detail")} for t in db.timeline(n.opp_id)],
+        # CV 를 넣어 두었으면 공고와 같은 주제·활동 유형이 나온 CV 줄. 판단에는 쓰지 않고 보여 주기만 한다
+        "fit": cvlib.fit(mine, n.title, n.raw_text, n.category),
     }
 
 
@@ -187,9 +190,10 @@ def state(db: Ledger) -> dict:
     ready = [e for e in replies if r.reply_ready(e)]
     sent = bool(ready)
     silent_now = {j["opp_id"] for j in db.current_judgments() if j["decision"] == "SILENT"}
+    mine = _cv(db)
     # 알렸다가 지원할 수 없게 된 공고는 조용히 지우지 않고 카드로 남긴다
     cards = [
-        _card(db, j, today)
+        _card(db, j, today, mine)
         for j in db.current_judgments()
         if j["decision"] != "SILENT" or j["alert"] == "no_longer_available"
     ]
@@ -227,6 +231,7 @@ def state(db: Ledger) -> dict:
         "nickname": db.get_meta("nickname", DEFAULT_NICKNAME),
         # 이 장부에 이름을 저장한 적이 있는지. 없으면 화면이 브라우저에 적어 둔 이름을 한 번 되살려 보낸다(app.js)
         "nickname_saved": _saved_nickname(db) is not None,
+        "cv": cvlib.summary(mine),
     }
 
 
@@ -329,7 +334,7 @@ class Act(BaseModel):
 
     action: Literal[
         "step", "play", "reset", "dataset", "approve", "reject", "exclude", "restore", "rejudge", "block", "inbox", "profile",
-        "nickname",
+        "nickname", "cv_clear",
     ]
     dataset: Optional[str] = Field(None, max_length=20)
     opp_id: Optional[str] = Field(None, max_length=40)
@@ -377,9 +382,42 @@ def clean_nickname(raw: str) -> str:
     return name
 
 
-def _saved_nickname(db: Ledger) -> Optional[str]:
-    r = db.one("SELECT value FROM meta WHERE key='nickname'")
+def _meta_or_none(db: Ledger, key: str) -> Optional[str]:
+    r = db.one("SELECT value FROM meta WHERE key=?", key)
     return r["value"] if r else None
+
+
+def _saved_nickname(db: Ledger) -> Optional[str]:
+    return _meta_or_none(db, "nickname")
+
+
+# --- CV -------------------------------------------------------------------------
+# CV 는 접속자 장부의 meta(cv)에 개인 정보를 지운 줄만 둔다. 판정 프로필이 아니므로 판정기에는 가지 않고, 모델도 부르지 않는다.
+
+CV_EMPTY = "CV에서 학력이나 경험을 찾지 못했어요. 학력과 활동이 적힌 CV를 넣어 주세요."
+
+
+def _cv(db: Ledger) -> Optional[dict]:
+    return cvlib.stored(db.get_meta("cv"))
+
+
+def _clear_cv(db: Ledger) -> None:
+    with db.tx():
+        db.conn.execute("DELETE FROM meta WHERE key='cv'")
+
+
+def _save_cv(db: Ledger, text: str) -> dict:
+    """CV 를 읽어 장부에 두고, 프로필에 넣을 만한 값을 돌려준다. 프로필은 사용자가 고른 뒤 저장한다."""
+    found = cvlib.read(text, datetime.fromisoformat(db.clock).date())
+    if not found["suggest"] and not found["experiences"]:
+        raise HTTPException(400, CV_EMPTY)
+    with db.tx():
+        db.set_meta("cv", cvlib.keep(found, db.clock))
+    return {
+        "judged": [],
+        "state": state(db),
+        "found": {k: found[k] for k in ("lines", "hidden", "suggest")} | {"experiences": len(found["experiences"])},
+    }
 
 
 def _set_nickname(db: Ledger, raw: Optional[str]) -> None:
@@ -450,7 +488,7 @@ def get_notice(opp_id: str, request: Request, response: Response) -> dict:
         j = db.current_judgment(opp_id)
         if j is None:
             raise HTTPException(404, "공고를 찾을 수 없어요")
-        return _card(db, j, datetime.fromisoformat(db.clock).date())
+        return _card(db, j, datetime.fromisoformat(db.clock).date(), _cv(db))
 
 
 @app.post("/api/act")
@@ -477,16 +515,19 @@ def _act(db: Ledger, a: Act) -> dict:
         "inbox": lambda: _inbox(db, p, a),
         "profile": lambda: _profile(db, p, a),
         "nickname": lambda: _set_nickname(db, a.nickname),
+        "cv_clear": lambda: _clear_cv(db),
     }
     if a.action in ("reset", "dataset"):  # 장부를 통째로 바꾸므로 판단이 달라진 공고를 따로 세지 않는다
-        nickname = _saved_nickname(db)  # 부르는 이름은 장부를 바꿔도 그대로 둔다
+        # 부르는 이름과 넣어 둔 CV 는 장부를 바꿔도 그대로 둔다
+        kept = {k: v for k in ("nickname", "cv") if (v := _meta_or_none(db, k)) is not None}
         try:
             run[a.action]()
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
-        if nickname is not None:
+        if kept:
             with db.tx():
-                db.set_meta("nickname", nickname)
+                for k, v in kept.items():
+                    db.set_meta(k, v)
         return {"judged": [], "state": state(db)}
     return _changes(db, run[a.action])
 
@@ -539,6 +580,54 @@ def _add_pdf(request: Request, response: Response, data: bytes) -> dict:
     with session(request, response) as db:
         p = Replayer(db, judge).pipeline
         return _changes(db, lambda: _add_notice(db, p, pdf.title_of(text), text, "PDF 파일"))
+
+
+class CvIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(..., max_length=cvlib.MAX_CHARS)
+
+
+@app.post("/api/cv")
+def post_cv(c: CvIn, request: Request, response: Response) -> dict:
+    """붙여 넣은 CV 를 읽는다."""
+    if len(re.sub(r"\s", "", c.text)) < 10:
+        raise HTTPException(400, "CV 내용을 붙여 넣어 주세요.")
+    with session(request, response) as db:
+        return _save_cv(db, c.text)
+
+
+@app.post("/api/cv/pdf")
+async def post_cv_pdf(request: Request, response: Response) -> dict:
+    """PDF 로 받은 CV 를 읽는다. 본문은 파일 그대로(application/pdf)."""
+    size = request.headers.get("content-length", "")
+    if size.isdigit() and int(size) > pdf.MAX_BYTES:
+        raise HTTPException(413, "PDF는 10MB까지 올릴 수 있어요")
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > pdf.MAX_BYTES:
+            raise HTTPException(413, "PDF는 10MB까지 올릴 수 있어요")
+    return await run_in_threadpool(_cv_pdf, request, response, bytes(data))
+
+
+def _cv_pdf(request: Request, response: Response, data: bytes) -> dict:
+    try:
+        text = pdf.pdf_text(data)
+    except ValueError as e:
+        msg = "PDF에서 글자를 찾지 못했어요. 스캔한 PDF는 아직 읽지 못해요. CV 글을 붙여 넣어 주세요." if str(e) == pdf.EMPTY else str(e)
+        raise HTTPException(400, msg) from e
+    with session(request, response) as db:
+        return _save_cv(db, text)
+
+
+@app.get("/api/outline/{opp_id}")
+def get_outline(opp_id: str, request: Request, response: Response) -> dict:
+    """공고 하나의 지원서 뼈대. 문장은 쓰지 않고, 공고 줄과 CV 줄을 「쓸 거리」로 짝지어 준다."""
+    with session(request, response) as db:
+        n = db.notice(opp_id) if db.current_judgment(opp_id) else None
+        if n is None:
+            raise HTTPException(404, "공고를 찾을 수 없어요")
+        return cvlib.outline(_cv(db), n.title, n.raw_text, n.category)
 
 
 @app.get("/healthz")

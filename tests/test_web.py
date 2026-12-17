@@ -460,3 +460,70 @@ def test_service_page_has_no_inline_script_or_style(visitor):
     js = "".join(p.read_text(encoding="utf-8") for p in Path(web.WEB).glob("*.js"))
     assert 'setAttribute("style"' not in js and "setAttribute('style'" not in js
     assert "https://" not in (Path(web.WEB) / "style.css").read_text(encoding="utf-8")  # 글꼴과 그림은 같은 주소에서만
+
+
+# --- CV ---------------------------------------------------------------------------
+
+CV_SAMPLE = (Path(web.WEB) / "cv-sample.txt").read_text(encoding="utf-8")
+
+
+def post_cv(c, text, status=200):
+    r = c.post("/api/cv", json={"text": text})
+    assert r.status_code == status, r.text
+    return r.json()
+
+
+def test_cv_suggests_without_saving_the_profile_or_judging(visitor, tmp_path):
+    c = visitor(empty=False)
+    before = c.get("/api/state").json()
+    out = post_cv(c, CV_SAMPLE)
+    assert out["judged"] == [] and out["state"]["profile"] == before["profile"]  # 고르기 전에는 프로필을 바꾸지 않는다
+    assert out["found"]["suggest"]["major"]["value"] == "산업공학" and out["found"]["hidden"] == 5
+    assert out["state"]["cv"]["experiences"] == 5
+    fits = {x["title"]: [f["label"] for f in x["fit"]] for x in out["state"]["cards"]}
+    assert fits["[정정] 2027 캠퍼스 AI 해커톤"] == ["해커톤", "AI"]
+    assert all("fit" in x for x in before["cards"]) and all(x["fit"] == [] for x in before["cards"])
+    # 장부에는 연락처를 지운 줄만 남는다
+    (path,) = ledgers(tmp_path)
+    with Ledger(path) as db:
+        kept = db.get_meta("cv")
+    assert kept and "010-0000-0000" not in kept and "example.com" not in kept and "가상로" not in kept
+
+
+def test_cv_survives_reset_and_dataset_switch_and_can_be_cleared(visitor):
+    c = visitor(empty=False)
+    post_cv(c, CV_SAMPLE)
+    assert act(c, "reset")["state"]["cv"] is not None
+    s = act(c, "dataset", dataset="field")["state"]
+    assert s["cv"] is not None and any(x["fit"] for x in s["cards"])
+    s = act(c, "cv_clear")["state"]
+    assert s["cv"] is None and all(x["fit"] == [] for x in s["cards"])
+
+
+def test_cv_input_errors(visitor):
+    c = visitor(empty=False)
+    assert "CV 내용" in post_cv(c, "  ", 400)["detail"]
+    assert "학력이나 경험" in post_cv(c, "안녕하세요 반갑습니다 잘 부탁드립니다", 400)["detail"]
+    assert c.post("/api/cv", json={"text": "가" * 30001}).status_code == 422
+    r = c.post("/api/cv/pdf", content=make_pdf([]), headers={"content-type": "application/pdf"})
+    assert r.status_code == 400 and "CV 글을 붙여 넣어" in r.json()["detail"]
+
+
+def test_cv_pdf(visitor):
+    c = visitor(empty=False)
+    r = c.post("/api/cv/pdf", content=make_pdf(["Experience", "2025 AI hackathon team lead", "Data analysis club"]),
+               headers={"content-type": "application/pdf"})
+    assert r.status_code == 200, r.text
+    found = r.json()["found"]
+    assert [x["value"] for x in found["suggest"]["interests"]] == ["해커톤"] and "AI" in [x["value"] for x in found["suggest"]["topics"]]
+
+
+def test_outline_endpoint(visitor):
+    c = visitor(empty=False)
+    opp = next(x["opp_id"] for x in c.get("/api/state").json()["cards"] if "데이터 챌린지" in x["title"])
+    bare = c.get(f"/api/outline/{opp}").json()
+    assert not bare["has_cv"] and bare["sections"][1]["cv"] == []
+    post_cv(c, CV_SAMPLE)
+    o = c.get(f"/api/outline/{opp}").json()
+    assert o["has_cv"] and any("데이터 분석 동아리" in x for x in o["sections"][1]["cv"])
+    assert c.get("/api/outline/nope").status_code == 404

@@ -59,6 +59,9 @@ let shelfOpen = false;
 let feedOpen = false;
 let asksOpen = false;
 let pasted = ""; // 공고 넣기 창에 적다 만 글. 창을 닫았다 열어도 남긴다
+let cvDraft = ""; // CV 넣기 창에 적다 만 글
+const SORT_KEY = "glimy.sort";
+let byFit = (() => { try { return localStorage.getItem(SORT_KEY) === "fit"; } catch { return false; } })(); // 「나와 맞는 순」
 
 // --- 날짜와 문장 -------------------------------------------------------------------
 
@@ -293,6 +296,7 @@ function card(c) {
       el("p", { class: "verdict" }, icon(VERDICT_ICON[c.decision] || VERDICT_ICON.FAILED), line(c)),
       today && el("p", { class: "changed today" }, icon("alarm"), TODAY_NOTE),
       why && el("p", { class: "why" }, first(why)),
+      fitTopics(c).length > 0 && el("p", { class: "fit" }, icon("spark"), `내 경험과 맞아요 · ${fitTopics(c).join(", ")}`),
       changed(c).map((t) => el("p", { class: "changed" }, icon("edit"), t)),
       reply && el("p", { class: "reply-q" }, el("b", {}, SOURCE[reply.source_type] || "주최 측 회신"), `“${reply.quote}”`),
       notes.map((n) => el("p", { class: "note" }, n)),
@@ -305,10 +309,13 @@ function renderWall() {
   const x = wall.scrollLeft;
   // 마감 전 공고만 벽에 건다. 맨 위 건수(web.py 의 screen_counts)도 같은 기준으로 센다
   const order = (c) => daysLeft(c) ?? 9999;
-  const open = S.cards.filter((c) => order(c) >= 0).sort((a, b) => order(a) - order(b));
+  // 「나와 맞는 순」이면 CV 와 같은 주제가 많은 공고부터, 같으면 마감이 가까운 순서
+  const ahead = (a, b) => (byFit && S.cv ? fitScore(b) - fitScore(a) : 0) || order(a) - order(b);
+  const open = S.cards.filter((c) => order(c) >= 0).sort(ahead);
   const gone = S.cards.filter((c) => order(c) < 0);
   const seen = S.cards.length + S.silent.length;
 
+  renderSort();
   wall.classList.toggle("empty", !open.length);
   $("spot-count").replaceChildren(...(open.length ? [String(open.length), sr("건")] : []));
   wall.replaceChildren(...(open.length ? open.map(card) : [el("p", { class: "empty-note" }, seen
@@ -755,12 +762,17 @@ function detail(c, silent = null) {
       el("dl", {}, facts.map(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])),
       el("div", { class: "row" },
         silent?.can_restore && button("제외 취소하고 다시 판단", restore, "solid"),
-        main && control(main, "solid")),
+        main && control(main, "solid"),
+        !silent && control(["지원서 뼈대", () => outlineSheet(c), "edit"], "outline")),
       rest && el("div", { class: "row more" }, rest.map((x) => control(x, "plain")))),
     el("div", { class: "paper" },
       !silent && c.checklist.length > 0 && block("준비 목록", el("ul", { class: "todo" }, c.checklist.map((i) =>
         el("li", {}, el("b", {}, readable(i.label)), el("span", {}, i.quote))))),
       replies.length > 0 && block(SOURCE[replies[0].source_type], replies.map((x) => el("p", { class: "original" }, el("mark", {}, x.quote)))),
+      !silent && c.fit?.length > 0 && block("내 경험과 맞는 점", el("ul", { class: "todo fit-list" }, c.fit.map((f) => el("li", {},
+        el("b", {}, f.kind === "topic" ? `같은 주제 · ${f.label}` : `해 본 활동 · ${f.label}`),
+        el("span", {}, `공고: ${f.notice}`),
+        el("span", {}, `내 CV: ${f.cv}`))))),
       block(c.version > 1 ? "정정된 공고 원문" : "공고 원문",
         el("p", { class: "hint" }, hint),
         el("p", { class: "original" }, c.original.map((s) => (marked && s.used ? el("mark", {}, s.text) : s.text)))),
@@ -808,7 +820,8 @@ function applyGuide(c) {
     todo.length > 0 && list("준비 목록", todo.map((i) => el("li", {}, el("b", {}, readable(i.label)), el("span", {}, i.quote)))),
     el("div", { class: "row" },
       real && button(`${S.datasets[real]}로 보기`, swap, "solid"),
-      button(demo ? "공고로 돌아가기" : "원문 보기", back, real ? "plain" : "solid")));
+      button(demo ? "공고로 돌아가기" : "원문 보기", back, real ? "plain" : "solid"),
+      control(["지원서 뼈대", () => outlineSheet(c), "edit"], "plain")));
 }
 
 // --- 메일 초안 --------------------------------------------------------------------
@@ -932,8 +945,10 @@ function graduationMonths(current) {
   return [null, ...new Set([...(current ? [current] : []), ...months])].sort();
 }
 
-function profile() {
-  const p = S.profile;
+/** 내 프로필 창. over 는 CV 에서 고른 값이다. 창에 넣어 두기만 하고, 「저장하고 추천 업데이트」를 눌러야 저장한다 */
+function profile(over = {}) {
+  if (over instanceof Event) over = {}; // 버튼에 바로 걸었을 때 넘어오는 클릭 이벤트
+  const p = { ...S.profile, ...over };
   const degree = select(["학부", "석사", "박사", "석박통합"], p.degree);
   const status = select(["재학", "휴학", "졸업", "수료"], p.status);
   const grad = select(graduationMonths(p.expected_graduation), p.expected_graduation, month);
@@ -998,6 +1013,8 @@ function profile() {
   sheet("form", el("form", { onsubmit },
     el("h2", { id: "sheet-title" }, "내 프로필"),
     el("p", {}, "한 번만 적어 두면 돼요. 바꾸면 마감 전 공고를 새 조건으로 다시 판단해요."),
+    Object.keys(over).length > 0 && el("p", { class: "hint cv-filled" }, icon("doc"), "CV에서 고른 항목을 넣어 뒀어요. 확인하고 아래 ‘저장하고 추천 업데이트’를 눌러야 저장돼요."),
+    cvRow(),
     field("pf-nickname", "부르는 이름", nickname),
     el("p", { class: "hint", id: "pf-nickname-hint" }, "첫 화면 인사에만 써요. 지원 자격 판단에는 쓰지 않아요."),
     el("div", { class: "cols" },
@@ -1024,6 +1041,198 @@ function profileResult(moved) {
       el("b", {}, plainTitle(j.title)),
       el("span", {}, tag(j.before), "→", tag(j.decision))))),
     el("div", { class: "row" }, button("벽으로 돌아가기", () => $("sheet").close(), "solid")));
+}
+
+// --- CV: 프로필 채우기, 나와 맞는 공고, 지원서 뼈대 -----------------------------------------------
+// 모두 서버의 규칙(glint/cv.py)으로 하고 모델은 부르지 않는다. CV 는 지원 자격 판단(판정기)에 보내지 않는다.
+
+const CV_CLEARED = "넣어 둔 CV를 지웠어요. 프로필에 넣은 값은 그대로예요.";
+const fitTopics = (c) => (c.fit || []).filter((f) => f.kind === "topic").map((f) => f.label);
+const fitScore = (c) => (c.fit || []).reduce((n, f) => n + (f.kind === "topic" ? 2 : 1), 0);
+
+/** 티켓 줄 머리의 순서 고르기. CV 가 없으면 CV 넣기 버튼을 둔다 */
+function renderSort() {
+  const box = $("sort");
+  if (!S.cv) {
+    box.removeAttribute("role");
+    box.replaceChildren(control(["CV로 나와 맞는 공고 보기", () => cvSheet(), "doc"], "outline"));
+    return;
+  }
+  box.setAttribute("role", "group");
+  box.setAttribute("aria-label", "공고 순서");
+  const pick = (on, label) => el("button", {
+    type: "button", "aria-pressed": String(byFit === on),
+    onclick: () => {
+      if (byFit === on) return;
+      byFit = on;
+      try { localStorage.setItem(SORT_KEY, on ? "fit" : "due"); } catch { /* 저장소를 막은 브라우저에서는 이번에만 */ }
+      renderWall();
+      $("wall").scrollLeft = 0;
+      say(on ? "내 경험과 같은 주제가 많은 공고부터 보여 드려요." : "마감이 가까운 공고부터 보여 드려요.");
+    },
+  }, label);
+  box.replaceChildren(pick(false, "마감 순"), pick(true, "나와 맞는 순"));
+}
+
+/** 내 프로필 창 안의 CV 줄 */
+function cvRow() {
+  const row = el("div", { class: "cv-row" });
+  const fill = () => row.replaceChildren(...(S.cv
+    ? [el("span", {}, icon("doc"), `CV 넣어 둠 · 경험 ${S.cv.experiences}줄`),
+      button("다시 넣기", () => cvSheet()),
+      button("CV 지우기", async () => { if (await act({ action: "cv_clear" }, CV_CLEARED)) fill(); })]
+    : [el("span", {}, "CV를 넣으면 학력과 관심 주제를 채워 드려요."), control(["CV로 채우기", () => cvSheet(), "doc"], "outline")]));
+  fill();
+  return row;
+}
+
+/** CV 넣기 창. after 는 다 읽은 뒤 「나중에 하기」로 돌아갈 곳(예: 지원서 뼈대) */
+function cvSheet(after = null) {
+  const text = el("textarea", {
+    id: "cv-text", rows: "10", maxlength: "30000", required: true,
+    placeholder: "CV(이력서) 내용을 그대로 붙여 넣어 주세요. 학력, 경험, 수상, 기술을 읽어요",
+    oninput: () => { cvDraft = text.value; },
+  });
+  text.value = cvDraft;
+  const read = (out) => {
+    if (!out) return;
+    cvDraft = "";
+    cvResult(out.found, after);
+  };
+  const file = el("input", {
+    type: "file", id: "cv-pdf", accept: "application/pdf,.pdf", hidden: true,
+    onchange: async () => {
+      const f = file.files[0];
+      file.value = "";
+      if (!f) return;
+      if (!/\.pdf$/i.test(f.name) && f.type !== "application/pdf") return say("PDF 파일만 올릴 수 있어요.", true);
+      if (f.size > MAX_PDF) return say("PDF는 10MB까지 올릴 수 있어요.", true);
+      read(await act(f, "CV를 읽었어요. 프로필에 넣을 항목을 골라 주세요.", "/api/cv/pdf"));
+    },
+  });
+  const sample = async () => {
+    try {
+      const r = await fetch("/static/cv-sample.txt");
+      if (!r.ok) throw new Error();
+      text.value = cvDraft = await r.text();
+      text.focus();
+      say("예시 CV를 넣었어요. 지어낸 사람의 CV예요. ‘CV 읽기’를 눌러 보세요.");
+    } catch {
+      say("예시 CV를 불러오지 못했어요. 잠시 뒤 다시 눌러 주세요.", true);
+    }
+  };
+  const onsubmit = async (e) => {
+    e.preventDefault();
+    if (!S || !text.value.trim()) return;
+    read(await act({ text: text.value }, "CV를 읽었어요. 프로필에 넣을 항목을 골라 주세요.", "/api/cv"));
+  };
+  sheet("form cv", el("form", { onsubmit, class: "composer" },
+    el("h2", { id: "sheet-title" }, "CV 넣기"),
+    el("p", {}, "학력과 경험을 읽어 내 프로필 칸을 채우고, 공고마다 내 경험과 맞는 점을 보여 드려요. 지원서 뼈대에도 써요."),
+    el("p", { class: "privacy" }, "전화번호, 이메일, 주소, 생년월일, 이름 줄은 저장하지 않아요. 주소에서는 시·도만, 생년월일에서는 만 나이만 읽어요. CV는 지원 자격 판단에 보내지 않고, AI 모델도 부르지 않아요."),
+    el("label", { for: "cv-text" }, "CV 내용"),
+    text,
+    file,
+    el("div", { class: "row" },
+      el("button", { type: "submit", class: "solid" }, "CV 읽기"),
+      el("button", { type: "button", class: "outline", onclick: () => file.click() }, icon("clip"), "PDF 올리기"),
+      button("예시 CV 넣어 보기", sample),
+      S.cv && button("넣어 둔 CV 지우기", async () => { if (await act({ action: "cv_clear" }, CV_CLEARED)) cvSheet(after); }))));
+  text.focus();
+}
+
+const CV_FIELDS = [
+  ["degree", "학위 과정"], ["status", "학적 상태"], ["expected_graduation", "졸업 예정 시기"], ["major", "전공"],
+  ["school", "소속 대학"], ["age", "만 나이"], ["residence", "거주 지역"],
+];
+
+/** CV 에서 찾은 값을 보여 주고, 프로필에 넣을 것을 고르게 한다. 지금 프로필과 다른 값만 미리 골라 둔다 */
+function cvResult(found, after) {
+  const p = S.profile, sg = found.suggest;
+  const show = (k, v) => (k === "expected_graduation" ? month(v) : k === "age" ? `만 ${v}세` : String(v));
+  // 근거 줄은 처음 나올 때만 보여 준다. 학력 한 줄에서 학위·학적·전공을 함께 읽는 일이 많다
+  const shown = new Set();
+  const from = (s) => {
+    const key = s.line ?? "personal";
+    if (shown.has(key)) return null;
+    shown.add(key);
+    return el("small", { class: "src" }, s.line == null ? "생년월일·주소 줄에서 읽었어요. 그 줄은 저장하지 않았어요." : `CV: ${found.lines[s.line]}`);
+  };
+  const rows = CV_FIELDS.filter(([k]) => sg[k]).map(([k, label]) => {
+    const same = p[k] === sg[k].value;
+    return el("label", { class: "pick-row" },
+      el("input", { type: "checkbox", name: "cv-pick", value: k, checked: !same }),
+      el("span", {},
+        el("b", {}, `${label}: ${show(k, sg[k].value)}`, same ? el("small", {}, " · 지금과 같아요") : null),
+        from(sg[k])));
+  });
+  const fresh = (k, have) => (sg[k] || []).map((x) => x.value).filter((v) => !(have || []).includes(v));
+  const kinds = fresh("interests", p.interests), topics = fresh("topics", p.topics);
+  const put = (e) => {
+    const box = e.target.closest("dialog");
+    const checked = (name) => [...box.querySelectorAll(`[name=${name}]:checked`)].map((i) => i.value);
+    const over = Object.fromEntries(checked("cv-pick").map((k) => [k, sg[k].value]));
+    const addK = checked("cv-interests"), addT = checked("cv-topics");
+    if (addK.length) over.interests = [...new Set([...p.interests, ...addK])];
+    if (addT.length) over.topics = [...new Set([...(p.topics || []), ...addT])].slice(0, 10);
+    if (!Object.keys(over).length) return say("고른 항목이 없어요. 넣을 항목을 골라 주세요.", true);
+    profile(over);
+  };
+  const any = rows.length || kinds.length || topics.length;
+  sheet("form",
+    el("h2", { id: "sheet-title" }, "CV에서 찾은 것"),
+    el("p", {}, `경험 ${found.experiences}줄을 읽었어요.`,
+      found.hidden ? ` 개인 정보가 있는 ${found.hidden}줄은 지우고 저장했어요.` : "",
+      " 공고 카드에 내 경험과 맞는 점이 표시돼요."),
+    !any && el("p", { class: "hint" }, "프로필에 넣을 항목은 찾지 못했어요."),
+    rows.length > 0 && el("fieldset", {}, el("legend", {}, "프로필에 넣을 항목"), rows),
+    kinds.length > 0 && el("fieldset", {}, el("legend", {}, "관심 활동 유형에 더하기"), picks("cv-interests", kinds, kinds)),
+    topics.length > 0 && el("fieldset", {}, el("legend", {}, "관심 주제에 더하기"), picks("cv-topics", topics, topics)),
+    el("div", { class: "row" },
+      any && button("고른 항목 프로필에 넣기", put, "solid"),
+      button(after ? "나중에 하기" : any ? "나중에 하기" : "공고 보기", () => (after ? after() : $("sheet").close()), any ? "plain" : "solid")));
+}
+
+/** 지원서 뼈대. 문단마다 무엇을 쓸지 안내하고, 공고 줄과 CV 줄을 쓸 거리로 붙인다. 문장은 쓰지 않는다 */
+async function outlineSheet(c) {
+  let o;
+  try {
+    o = await request(`/api/outline/${encodeURIComponent(c.opp_id)}`);
+  } catch (e) {
+    return say(e instanceof TypeError ? "서버에 연결하지 못했어요. 잠시 뒤 다시 눌러 주세요." : e.message, true);
+  }
+  const item = (who, text) => el("li", {}, el("b", {}, who), el("span", {}, text));
+  const copy = async (e) => {
+    try {
+      await navigator.clipboard.writeText(o.text);
+      say("지원서 뼈대를 복사했어요. 문서에 붙여 넣고 ‘여기에 적기’를 채워 보세요.");
+    } catch {
+      // 복사를 막은 브라우저에서는 글을 펼쳐 골라 둔다
+      const box = e.target.closest("dialog");
+      let raw = box.querySelector(".outline-raw");
+      if (!raw) {
+        raw = el("textarea", { class: "outline-raw", rows: "10", readonly: true, "aria-label": "지원서 뼈대 글" });
+        raw.value = o.text;
+        box.querySelector(".outline-actions").before(raw);
+      }
+      raw.focus();
+      raw.select();
+      say("뼈대를 골라 뒀어요. 길게 누르거나 Ctrl+C로 복사해 주세요.");
+    }
+  };
+  sheet("form skeleton",
+    el("h2", { id: "sheet-title" }, "지원서 뼈대"),
+    el("p", {}, `${plainTitle(o.title)} 지원서에 무엇을 쓸지 정리했어요. Glimy는 공고와 내 CV에서 쓸 거리만 짝지어 드리고, 문장은 직접 써요.`),
+    !o.has_cv && el("p", { class: "cv-row" }, el("span", {}, "CV를 넣으면 내 경험도 함께 짝지어 드려요."), control(["CV 넣기", () => cvSheet(() => outlineSheet(c)), "doc"], "outline")),
+    o.close && el("p", { class: "hint" }, "이 공고와 바로 맞는 경험은 찾지 못했어요. CV 앞쪽의 경험을 가져왔으니 가장 가까운 것을 골라 보세요."),
+    o.asks.length > 0 && el("fieldset", {}, el("legend", {}, "공고가 요구하는 것"), el("ul", { class: "todo" }, o.asks.map((x) => el("li", {}, x)))),
+    el("ol", { class: "outline-list" }, o.sections.map((s) => el("li", {},
+      el("h3", {}, s.head),
+      el("p", { class: "hint" }, s.guide),
+      s.notice.length + s.cv.length > 0 && el("ul", { class: "todo" }, s.notice.map((x) => item("공고", x)), s.cv.map((x) => item("내 경험", x)))))),
+    el("div", { class: "row outline-actions" },
+      control(["뼈대 복사", copy, "copy"], "solid"),
+      button("공고로 돌아가기", () => detail(c))));
 }
 
 // --- 메뉴와 휴대폰 아래 탭 ------------------------------------------------------------
