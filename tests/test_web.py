@@ -273,6 +273,36 @@ def test_pasted_post_from_another_site_joins_the_same_card(visitor):
     assert card(out["state"], "[봄날엔, Ai런")["similar"] == [d11["title"]]
 
 
+def test_calendar_download(visitor):
+    c = visitor()
+    s = act(c, "step")["state"]
+    k = next(x for x in s["cards"] if x["decision"] == "NOTIFY")
+    assert k["calendar"] and s["calendar_count"] == 1
+    r = c.get(f"/api/calendar/{k['opp_id']}.ics")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/calendar")
+    assert r.headers["content-disposition"].startswith("attachment;")
+    body = r.text.replace("\r\n ", "")
+    assert body.startswith("BEGIN:VCALENDAR\r\n") and body.endswith("END:VCALENDAR\r\n")
+    assert re.search(r"SUMMARY:\[마감( \d\d:\d\d)?\] " + re.escape(k["title"]), body)
+    assert f"DTSTART;VALUE=DATE:{k['deadline'].replace('-', '')}" in body
+    every = c.get("/api/calendar.ics")
+    assert every.status_code == 200 and every.text.count("BEGIN:VEVENT") == r.text.count("BEGIN:VEVENT")
+    assert c.get("/api/calendar/OPP-999.ics").status_code == 404
+
+
+def test_calendar_only_for_open_alerts_and_holds(visitor):
+    c = visitor()
+    s = act(c, "play")["state"]
+    open_ = [x for x in s["cards"] if x["calendar"]]
+    assert open_ and all(x["decision"] in ("NOTIFY", "HOLD") and (x["days_left"] is None or x["days_left"] >= 0) for x in open_)
+    assert s["calendar_count"] == len(open_)
+    every = c.get("/api/calendar.ics").text.replace("\r\n ", "")
+    assert every.count("UID:") == sum(1 + bool(x["activity_period"]) for x in open_)
+    silent = next(x["opp_id"] for x in s["silent"] if all(k["opp_id"] != x["opp_id"] for k in s["cards"]))
+    assert c.get(f"/api/calendar/{silent}.ics").status_code == 404
+
+
 def make_pdf(lines):
     """글자층이 있는 한 쪽짜리 PDF. 기본 글꼴만 써서 영문으로 만든다."""
     content = "BT /F1 12 Tf 72 720 Td 14 TL " + " ".join(f"({x}) Tj T*" for x in lines) + " ET"

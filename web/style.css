@@ -738,3 +738,9 @@ dialog.form { padding: 32px; }
   .spot-head .fit-order[role="group"] { flex-basis: auto; }
   .fit-order[role="group"] button, .fit-order .outline { min-height: 44px; }
 }
+
+/* 「마감일 캘린더에 모두 넣기」: 인사 칸 맨 아래의 작은 버튼 */
+.cal-all { margin-top: 14px; }
+.cal-all .plain { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 2px; color: var(--primary); font-size: 14px; font-weight: 700; }
+.cal-all .plain svg { width: 18px; height: 18px; }
+@media (max-width: 640px) { .cal-all .plain { min-height: 44px; } }

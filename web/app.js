@@ -453,7 +453,17 @@ function renderSummary() {
       el("p", { class: "sub" }, "지원 가능한 기회와 자격 확인이 필요한 공고를 정리했어요."),
       el("div", { class: "sort" }, strip(n), el("div", { class: "counts" }, keys.map((k) => tag(k, `${DECISION[k]} ${n[k]}건`)))),
       rings(n, keys),
+      S.calendar_count > 0 && el("p", { class: "cal-all" },
+        control([`마감일 캘린더에 모두 넣기 · ${S.calendar_count}건`, () => saveCalendar(null), "cal"], "plain")),
     ] : [el("p", { class: "count-line" }, "아직 확인한 공고가 없어요. 아래에서 공고를 받아 보세요.")]));
+}
+
+/** 캘린더 파일(.ics)을 받는다. c 가 없으면 마감 전인 알림·자격 확인 필요 공고를 모두.
+ *  서버가 내려받기(attachment)로 보내므로 화면은 그대로 남고, 휴대폰은 캘린더 앱이 받아 준다. */
+function saveCalendar(c) {
+  location.href = c ? `/api/calendar/${encodeURIComponent(c.opp_id)}.ics` : "/api/calendar.ics";
+  say(c ? "캘린더 파일을 받았어요. 파일을 열면 마감일과 활동 기간이 캘린더에 들어가요."
+    : `캘린더 파일을 받았어요. 파일을 열면 공고 ${S.calendar_count}건의 마감일이 캘린더에 들어가요.`);
 }
 
 /** 머리말: 프로필 버튼의 이름, 메뉴의 제외된 공고 수 */
@@ -775,7 +785,8 @@ function detail(c, silent = null) {
       el("div", { class: "row" },
         silent?.can_restore && button("제외 취소하고 다시 판단", restore, "solid"),
         main && control(main, "solid"),
-        !silent && control(["지원서 뼈대", () => outlineSheet(c), "edit"], "outline")),
+        !silent && control(["지원서 뼈대", () => outlineSheet(c), "edit"], "outline"),
+        !silent && c.calendar && control(["캘린더에 넣기", () => saveCalendar(c), "cal"], "outline")),
       rest && el("div", { class: "row more" }, rest.map((x) => control(x, "plain")))),
     el("div", { class: "paper" },
       !silent && c.checklist.length > 0 && block("준비 목록", el("ul", { class: "todo" }, c.checklist.map((i) =>

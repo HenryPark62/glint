@@ -25,6 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import cv as cvlib
+from . import ics
 from . import pdf
 from .judge import load_judge
 from .judge.limit import with_daily_limit
@@ -178,7 +179,14 @@ def _card(db: Ledger, j: dict, today: date, mine: Optional[dict]) -> dict:
         "timeline": [{k: t[k] for k in ("at", "kind", "code", "text", "detail")} for t in db.timeline(n.opp_id)],
         # CV 를 넣어 두었으면 공고와 같은 주제·활동 유형이 나온 CV 줄. 판단에는 쓰지 않고 보여 주기만 한다
         "fit": cvlib.fit(mine, n.title, n.raw_text, n.category),
+        # 캘린더 파일로 받을 수 있는지(/api/calendar/<opp_id>.ics). 알림·자격 확인 필요 공고에 날짜가 있을 때
+        "calendar": _calendar_open(j["decision"], n, today),
     }
+
+
+def _calendar_open(decision: Optional[str], n: Notice, today: date) -> bool:
+    end = n.deadline or (n.activity_period and n.activity_period.end)
+    return decision in ("NOTIFY", "HOLD") and end is not None and end >= today
 
 
 def state(db: Ledger) -> dict:
@@ -233,6 +241,8 @@ def state(db: Ledger) -> dict:
         # 이 장부에 이름을 저장한 적이 있는지. 없으면 화면이 브라우저에 적어 둔 이름을 한 번 되살려 보낸다(app.js)
         "nickname_saved": _saved_nickname(db) is not None,
         "cv": cvlib.summary(mine),
+        # 「마감일 캘린더에 모두 넣기」에 들어갈 공고 수. /api/calendar.ics 와 같은 기준
+        "calendar_count": sum(c["calendar"] for c in cards),
     }
 
 
@@ -629,6 +639,57 @@ def get_outline(opp_id: str, request: Request, response: Response) -> dict:
         if n is None:
             raise HTTPException(404, "공고를 찾을 수 없어요")
         return cvlib.outline(_cv(db), n.title, n.raw_text, n.category)
+
+
+def _calendar_events(db: Ledger, opp_id: str) -> Optional[tuple[Notice, list[str]]]:
+    """캘린더에 넣을 공고 하나의 일정. 알림·자격 확인 필요 공고만 넣는다. 그 밖이면 None."""
+    j = db.current_judgment(opp_id)
+    if not j or j["decision"] not in ("NOTIFY", "HOLD"):
+        return None
+    n = db.notice(opp_id)
+    url = n.url if n.url and n.url.startswith(("https://", "http://")) else None
+    others = [d for d in db.deadline_notes(opp_id) if d["date"] != (n.deadline and n.deadline.isoformat())]
+    todo = [x["label"] for x in j["next_action"].get("checklist", [])]
+    return n, ics.events(n, j["decision"], j["reason"], todo, url, others)
+
+
+def _calendar_response(body: str, name: str, response: Response) -> Response:
+    out = Response(body, media_type="text/calendar; charset=utf-8",
+                   headers={"Content-Disposition": ics.filename_header(name), "Cache-Control": "no-store"})
+    for k, v in response.headers.items():  # 처음 온 사람이면 session() 이 붙인 쿠키
+        if k == "set-cookie":
+            out.headers.append(k, v)
+    return out
+
+
+@app.get("/api/calendar.ics")
+def get_calendar_all(request: Request, response: Response) -> Response:
+    """아직 마감 전인 알림·자격 확인 필요 공고를 한 파일로. 지난 공고는 넣지 않는다."""
+    with session(request, response) as db:
+        today = datetime.fromisoformat(db.clock).date()
+        vevents: list[str] = []
+        for j in db.current_judgments():
+            if not _calendar_open(j["decision"], db.notice(j["opp_id"]), today):
+                continue
+            got = _calendar_events(db, j["opp_id"])
+            if got:
+                vevents += got[1]
+        if not vevents:
+            raise HTTPException(404, "캘린더에 넣을 공고가 없어요")
+        return _calendar_response(ics.calendar(vevents), "Glimy 마감일 모음", response)
+
+
+@app.get("/api/calendar/{opp_id}.ics")
+def get_calendar(opp_id: str, request: Request, response: Response) -> Response:
+    """공고 하나의 마감일과 활동 기간. 휴대폰에서 열면 캘린더 앱이 받아 준다."""
+    with session(request, response) as db:
+        got = _calendar_events(db, opp_id) if db.one("SELECT 1 AS x FROM notices WHERE opp_id=?", opp_id) else None
+        if got is None:
+            raise HTTPException(404, "캘린더에 넣을 수 있는 공고가 아니에요")
+        n, vevents = got
+        if not vevents:
+            raise HTTPException(404, "공고에 마감일이나 활동 기간이 없어요")
+        return _calendar_response(ics.calendar(vevents), n.title, response)
 
 
 @app.get("/healthz")
