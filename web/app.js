@@ -53,6 +53,9 @@ const STEPS = ["메일 초안", "승인하고 보내기", "주최 측 회신", "
 // Deep Agents 판정기는 마감 시각이 없는 당일 마감 공고의 이유를 이 말로 시작한다(glint/judge/deep_agent.py)
 const TODAY = /^\s*오늘 마감\s*[·・ㆍ]\s*마감 시간 확인 필요\s*[.:·]?\s*/;
 const TODAY_NOTE = "오늘 마감 · 마감 시간 확인 필요";
+/** 내 프로필에 적어서 답할 수 있는 질문(나이 · 거주 지역 · 소속 대학 · 졸업 예정 시기). 팀 · 선착순 · 참석 일정은 공고에서 확인한다 */
+const PROFILE_Q = /만 나이|살고 있나요|어느 대학교|졸업 예정 시기/;
+const asksProfile = (c) => Boolean(c.question) && PROFILE_Q.test(c.question);
 const READING = "공고를 읽고 있어요";
 const PEEK = { shelf: 8, feed: 5, asks: 3 }; // 처음에 보여 주는 개수. 더 있으면 「모두 보기」, 「전체 보기」로 편다
 
@@ -109,13 +112,13 @@ function verdict(c) {
   if (c.decision === "NOTIFY") return c.confirmed ? "지원 자격이 확인됐어요" : "지원할 수 있어요";
   if (c.draft?.status === "sent_simulated") return "답을 기다리고 있어요";
   if (c.draft?.status === "rejected") return "자격이 아직 확인되지 않았어요";
-  return c.question ? "한 가지만 알려 주세요" : "지원 자격을 확인해 보세요";
+  return asksProfile(c) ? "한 가지만 알려 주세요" : "지원 자격을 확인해 보세요";
 }
 
 /** 티켓의 판단 줄. 자격 확인 필요는 문의가 어디까지 왔는지 아래 진행 표시가 따로 알려 주므로 승인된 이름을 그대로 쓴다 */
 function line(c) {
   if (c.decision !== "HOLD") return verdict(c);
-  return c.question && !c.draft ? "한 가지만 알려 주세요" : "지원 자격을 확인해 보세요";
+  return asksProfile(c) && !c.draft ? "한 가지만 알려 주세요" : "지원 자격을 확인해 보세요";
 }
 
 /** 이유를 「오늘 마감 · 마감 시간 확인 필요」와 나머지로 나눈다. 앞의 것은 눈에 띄는 띠로 따로 보여 준다 */
@@ -232,8 +235,9 @@ function actions(c, opened = false) {
   if (c.decision === "HOLD") {
     if (c.draft?.status === "pending") return { main: ["메일 초안 보기", () => mail(c), "mail"] };
     if (sent) return { main: sent };
-    // 당일 마감은 프로필로 풀 수 없다. 원문에서 마감 시각을 확인하게 한다
-    if (c.question && !reasonOf(c)[0]) return { main: ["프로필 채우기", profile, "user"] };
+    // 프로필로 답할 수 있는 질문만 프로필을 연다. 당일 마감 · 팀 · 선착순 · 참석 일정은 공고 페이지에서 확인하게 한다
+    if (asksProfile(c) && !reasonOf(c)[0]) return { main: ["프로필 채우기", profile, "user"] };
+    if (opened && c.question && c.url) return { main: ["공고 페이지에서 확인하기", c.url] };
     return { main: !opened && ["원문과 근거", open] };
   }
   return {

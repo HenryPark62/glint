@@ -14,7 +14,7 @@ from glint.normalize import clean_text, extract_deadline, extract_period, make_s
 from glint.pipeline import MAX_ATTEMPTS, NotReady
 from glint.replay import DATASETS, FIELD_EVENTS, FIELD_PROFILE, MALANXIN_EVENTS, SAMPLE_EVENTS, SAMPLE_PROFILE, Replayer, load_events, load_profile
 from glint.scenarios import run_followups, run_scenarios
-from glint.schema import Event, Notice, NoticePayload, Profile
+from glint.schema import Event, Notice, NoticePayload, Period, Profile
 
 REF = date(2026, 12, 14)
 
@@ -576,3 +576,98 @@ def test_joined_event_files_must_not_share_ids(tmp_path):
     b.write_text(line, encoding="utf-8")
     with pytest.raises(ValueError, match="같은 event_id"):
         load_events([a, b])
+
+
+# --- 키워드 규칙에 옮긴 김범구 님 판단 기준 (12/16, glint/judge/deep_agent.py 의 PROMPT) ---------------------
+# 키워드 규칙은 AI 가 아니다. 정해진 표현만 알아본다. 실제 모델이 꺼져 있을 때와 하루 한도를 다 쓴 날 화면이 이 규칙으로 판단한다.
+
+GRAD = "(졸업 예정자 포함)"
+
+
+@pytest.mark.parametrize("elig, profile, decision, code", [
+    # 나이: 프로필에 값이 있으면 비교하고, 없으면 묻는다
+    (f"지원 자격: 만 19세 이상 대학생 {GRAD}", {}, "HOLD", "profile_incomplete"),
+    (f"지원 자격: 만 19세 이상 대학생 {GRAD}", {"age": 23}, "NOTIFY", "all_match"),
+    (f"지원 자격: 만 19세 이상 대학생 {GRAD}", {"age": 17}, "SILENT", "ineligible"),
+    (f"지원 자격: 만 18세 이상 만 22세 이하 대학생 {GRAD}", {"age": 23}, "SILENT", "ineligible"),
+    # 나이로 부문만 나누는 줄은 자격 조건이 아니다
+    (f"지원 자격: 국내 대학생 {GRAD}\n만 30세 미만은 청년 부문으로 접수", {}, "NOTIFY", "all_match"),
+    # 거주 지역. 「해외」는 국내 거주가 아니다
+    (f"지원 자격: 국내 거주 대학생 {GRAD}", {}, "HOLD", "profile_incomplete"),
+    (f"지원 자격: 국내 거주 대학생 {GRAD}", {"residence": "서울"}, "NOTIFY", "all_match"),
+    (f"지원 자격: 국내 거주 대학생 {GRAD}", {"residence": "해외"}, "SILENT", "ineligible"),
+    (f"지원 자격: 대학생 {GRAD} (한국 거주자도 가능)", {}, "NOTIFY", "all_match"),
+    # 소속 대학. 「국내 대학 재학생」은 조건이 아니다
+    (f"지원 자격: 가상대학교 재학생 {GRAD}", {}, "HOLD", "profile_incomplete"),
+    (f"지원 자격: 가상대학교 재학생 {GRAD}", {"school": "가상대학교"}, "NOTIFY", "all_match"),
+    (f"지원 자격: 가상대학교 재학생 {GRAD}", {"school": "다른대학교"}, "SILENT", "ineligible"),
+    # 대학 부문과 지역 부문 중 하나만 맞아도 된다
+    (f"지원 자격: 가상대학교 재학생 {GRAD} / 인천 지역 거주자", {"residence": "인천"}, "NOTIFY", "all_match"),
+    # 초·중·고 학생만. 대학생 부문이 있으면 거르지 않는다
+    ("지원 자격: 전국 고등학생 팀", {}, "SILENT", "ineligible"),
+    (f"지원 자격: 고등학생 또는 대학생 {GRAD}", {}, "NOTIFY", "all_match"),
+    # 졸업 시기로 빼는 공고 (마란신 님 공고 M39)
+    ("지원 자격: 국내 대학생 (2027년 2월 졸업 예정자는 포함하지 않음)", {}, "SILENT", "ineligible"),
+    # 팀. 지원할 때부터 팀이 있어야 하면 묻고, 혼자도 되면 알린다
+    (f"지원 자격: 대학생 3~5명으로 구성된 팀 {GRAD}", {}, "HOLD", "other"),
+    (f"지원 자격: 대학생 개인 또는 팀 {GRAD}", {}, "NOTIFY", "all_match"),
+    (f"지원 자격: 대학생 {GRAD} *팀 단위 지원 불가", {}, "NOTIFY", "all_match"),
+    # 프로필에 칸이 없는 필수 자격은 충족했다고 보지 않는다
+    (f"지원 자격: 대학생 {GRAD} 중 업력 3년 미만 창업 기업 대표", {}, "HOLD", "profile_incomplete"),
+])
+def test_keyword_judge_checks_conditions_the_profile_answers(make, elig, profile, decision, code):
+    r = make([notice_event("A", elig=elig)], **profile)
+    play_all(r)
+    j = judgment(r, "A")
+    assert (j["status"], j["decision"], j["reason_code"]) == ("ok", decision, code), j["reason"]
+    if decision == "HOLD":
+        action = j["next_action"]
+        assert action["type"] == "ask_user" and action["question"], "짐작하지 않고 물어야 한다"
+
+
+def test_keyword_judge_asks_the_most_decisive_question_first(make):
+    """알 수 없는 조건이 여럿이면 하나만 묻고 나머지는 이유에 적는다."""
+    r = make([notice_event("A", elig=f"지원 자격: 만 19세 이상 국내 거주 대학생 {GRAD}")])
+    play_all(r)
+    j = judgment(r, "A")
+    assert "살고 있나요" in j["next_action"]["question"]
+    assert "나이도 확인이 필요해요" in j["reason"]
+
+
+def test_keyword_judge_puts_the_team_choice_in_the_checklist(make):
+    r = make([notice_event("A", elig=f"지원 자격: 대학생 개인 또는 팀 {GRAD}"),
+              notice_event("B", title="2027 혼자 공모전", elig=f"지원 자격: 대학생 {GRAD} *팀 단위 지원 불가")])
+    play_all(r)
+    labels = {e: [c["label"] for c in judgment(r, e)["next_action"]["checklist"]] for e in "AB"}
+    assert "팀으로 낼지 혼자 낼지 정하기" in labels["A"]
+    assert any(label.startswith("혼자 신청하기") for label in labels["B"])
+
+
+def test_keyword_judge_holds_first_come_notices(make):
+    r = make([notice_event("A", extra="선착순 100명 접수 후 마감")])
+    play_all(r)
+    j = judgment(r, "A")
+    assert (j["decision"], j["reason_code"]) == ("HOLD", "other")
+    assert "접수할 수 있는지" in j["reason"]
+
+
+def test_keyword_judge_holds_a_same_day_deadline_without_a_time(make):
+    """마감 당일인데 마감 시각이 원문에 없으면 묻고, 화면은 이유 앞의 말을 띠로 보여 준다."""
+    r = make([notice_event("A", deadline="2026년 12월 14일"), notice_event("B", title="2027 시각 해커톤", deadline="2026년 12월 14일 18:00")])
+    play_all(r)
+    a, b = judgment(r, "A"), judgment(r, "B")
+    assert a["decision"] == "HOLD" and a["reason"].startswith("오늘 마감 · 마감 시간 확인 필요")
+    assert b["decision"] == "NOTIFY"
+
+
+@pytest.mark.parametrize("busy, regions, decision, code", [
+    ({"start": "2027-01-08", "end": "2027-01-12"}, None, "SILENT", "schedule_conflict"),  # 활동 기간 전체가 안 되는 기간
+    ({"start": "2027-01-10", "end": "2027-01-15"}, None, "HOLD", "schedule_conflict"),  # 하루만 겹친다
+    ({"start": "2027-01-10", "end": "2027-01-15"}, ["부산"], "SILENT", "region_mismatch"),  # 제외할 이유가 먼저다
+])
+def test_keyword_judge_only_silences_a_fully_blocked_schedule(make, busy, regions, decision, code):
+    profile = {"unavailable_periods": [Period(**busy)]} | ({"regions": regions} if regions else {})
+    r = make([notice_event("A")], **profile)
+    play_all(r)
+    j = judgment(r, "A")
+    assert (j["decision"], j["reason_code"]) == (decision, code), j["reason"]
