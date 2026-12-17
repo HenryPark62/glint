@@ -11,6 +11,7 @@ const DECISION = { NOTIFY: "알림", HOLD: "자격 확인 필요", SILENT: "제�
 const WHY = {
   duplicate: "이미 본 공고",
   stale_repost: "정정되기 전 글",
+  deadline_conflict: "같은 공고 · 마감일만 다름",
   excluded_by_user: "내가 제외함",
   type_blocked: "추천을 끈 유형",
   ineligible: "지원 자격이 다름",
@@ -116,6 +117,8 @@ function outcome(j) {
   const title = plainTitle(j.title);
   if (j.decision === "NOTIFY") return `알림: ${title}. 지원할 수 있어요.`;
   if (j.decision === "HOLD") return `자격 확인 필요: ${title}. 지원 자격을 확인해 보세요.`;
+  if (j.reason_code === "duplicate") return `이미 받은 공고와 같은 활동이에요: ${title}. 원래 카드에 합쳤어요.`;
+  if (j.reason_code === "deadline_conflict") return `이미 받은 공고와 같은 활동인데 마감일이 다르게 적혀 있어요: ${title}. 더 이른 날짜로 안내해요.`;
   if (j.decision === "SILENT") return `알림에서 제외했어요: ${title} (${WHY[j.reason_code] || "알릴 필요가 없음"})`;
   return `확인 불가: ${title}. 근거를 확인하지 못했어요.`;
 }
@@ -253,9 +256,14 @@ const approveMail = (c, values) => async () => {
   if (await act({ action: "approve", draft_id: c.draft.draft_id, ...values() }, sentMail(c))) $("sheet").close();
 };
 
+// 다른 게시처가 다르게 적은 마감일은 '바뀌었다'가 아니라 아래 deadlineNotes 로 알린다
 const changed = (c) => Object.entries(c.changes)
-  .filter(([k, v]) => v.old && k !== "eligibility")
+  .filter(([k, v]) => v.old && k !== "eligibility" && !v.other_source)
   .map(([k, v]) => `${MOVED[k]} ${readable(v.old)}에서 ${readable(v.new)}로 바뀌었어요.`);
+// 장부의 경로 이름 중 화면에 그대로 쓰기 어색한 것
+const sourceName = (s) => ({ 수신함: "붙여 넣은 글" })[s] || s;
+const deadlineNotes = (c) => (c.deadline_notes || []).map((d) =>
+  `${sourceName(d.source)}에는 마감일이 ${day(d.date)}로 적혀 있어요. 게시처마다 달라서 더 이른 ${day(d.kept)}로 안내해요.`);
 
 /** 티켓 위쪽의 남은 날. 시연 시계 기준이고, 당일 마감은 D-0 대신 「오늘 마감」 표시를 붙인다 */
 function due(c) {
@@ -298,6 +306,7 @@ function card(c) {
       why && el("p", { class: "why" }, first(why)),
       fitTopics(c).length > 0 && el("p", { class: "fit" }, icon("spark"), `내 경험과 맞아요 · ${fitTopics(c).join(", ")}`),
       changed(c).map((t) => el("p", { class: "changed" }, icon("edit"), t)),
+      deadlineNotes(c).map((t) => el("p", { class: "changed" }, icon("alarm"), t)),
       reply && el("p", { class: "reply-q" }, el("b", {}, SOURCE[reply.source_type] || "주최 측 회신"), `“${reply.quote}”`),
       notes.map((n) => el("p", { class: "note" }, n)),
       step && progress(step),
@@ -465,7 +474,8 @@ function renderShelf() {
     onclick: () => { filter = code; fresh.clear(); renderShelf(); },
   }, label, count !== undefined && el("b", {}, ` ${count}`));
   const reasons = Object.entries(counts).sort((a, b) => b[1] - a[1]);
-  const why = (s) => (s.reason_code === "duplicate" ? `${s.source}에 올라온 같은 공고` : WHY[s.reason_code] || "알릴 필요가 없음");
+  const why = (s) => (s.reason_code === "duplicate" ? `${sourceName(s.source)}에 올라온 같은 공고`
+    : s.reason_code === "deadline_conflict" ? `${sourceName(s.source)}에 올라온 같은 공고 · 마감일만 다름` : WHY[s.reason_code] || "알릴 필요가 없음");
   const rows = S.silent.filter((s) => !filter || s.reason_code === filter);
   const more = rows.length > PEEK.shelf;
   const shown = shelfOpen || !more ? rows : rows.slice(0, PEEK.shelf);
@@ -496,6 +506,7 @@ function renderShelf() {
 function did(f) {
   if (f.code === "SILENT") return f.alert === "no_longer_available" ? "이제 지원할 수 없어요" : WHY[f.reason_code] || "알릴 필요가 없음";
   if (f.code === "FAILED") return "근거를 확인하지 못했어요";
+  if (f.alert === "changed" && f.changes.deadline?.other_source) return `${f.changes.deadline.other_source}에 더 이른 마감일이 적혀 있어서 다시 알려 드려요`;
   if (f.alert === "changed") return `${Object.keys(f.changes).filter((k) => MOVED[k]).map((k) => MOVED[k]).join(", ")} 바뀌어서 다시 알려 드려요`;
   if (f.code === "HOLD") return "지원 자격을 확인해야 해요";
   return f.alert === "confirmed" ? "지원 자격이 확인됐어요" : "지원할 수 있어요";
@@ -715,7 +726,8 @@ function historyOf(c) {
   const line = (t) => {
     if (t.kind === "judgment") return `${DECISION[t.code]}: ${readable(t.text)}`;
     if (t.kind === "action") return ACTION[t.code] || t.code;
-    if (t.kind === "repost") return `${t.text}에서 같은 공고가 다시 와서 알리지 않았어요`;
+    if (t.kind === "repost" && t.code === "deadline_conflict") return `${sourceName(t.text)}에서 같은 공고가 왔는데 마감일이 달라서, 더 이른 날짜로 안내해요`;
+    if (t.kind === "repost") return `${sourceName(t.text)}에서 같은 공고가 다시 와서 알리지 않았어요`;
     if (Number(t.code) === 1) return `${t.text}에서 공고가 왔어요`;
     return `${t.text}에서 바뀐 내용이 왔어요 (${Object.keys(t.detail).map((k) => FIELD[k]).join(", ")})`;
   };
@@ -729,17 +741,17 @@ function historyOf(c) {
  *  silent 는 침묵 기록에서 열었을 때의 기록이다. 중복 글이면 원래 공고의 현재 판단과 다를 수 있다. */
 function detail(c, silent = null) {
   const p = look(c);
-  const repeated = silent && ["duplicate", "stale_repost"].includes(silent.reason_code);
+  const repeated = silent && ["duplicate", "stale_repost", "deadline_conflict"].includes(silent.reason_code);
   const marked = !repeated && c.original.some((s) => s.used);
   const replies = silent ? [] : c.evidence.filter((x) => x.source_type !== "notice" && x.quote);
   const facts = [
     ["주최", c.host],
-    ["마감", c.deadline ? `${day(c.deadline)}(${weekday(c.deadline)}), ${left(c)}` : "공고에서 찾지 못함"],
+    ["마감", c.deadline ? `${day(c.deadline)}(${weekday(c.deadline)}), ${left(c)}${c.deadline_notes?.length ? " · 게시처마다 다름" : ""}` : "공고에서 찾지 못함"],
     ["활동", c.activity_period && period(c.activity_period)],
     ["장소", c.location],
-    ["받은 곳", [...new Set(c.sources)].join(", ")],
+    ["받은 곳", [...new Set(c.sources.map(sourceName))].join(", ")],
   ].filter(([, v]) => v);
-  const hint = repeated ? `${silent.source}에 올라온 글과 같은 활동이라 다시 알리지 않았어요.`
+  const hint = repeated ? `${sourceName(silent.source)}에 올라온 글과 같은 활동이라 다시 알리지 않았어요.`
     : marked ? "형광펜을 친 문장을 보고 판단했어요."
     : "원문의 특정 문장이 아니라 내 프로필 설정에 따라 판단했어요.";
   const { main, rest } = silent ? {} : actions(c, true);
@@ -757,7 +769,7 @@ function detail(c, silent = null) {
       el("p", { class: "label" }, tag(silent ? "SILENT" : c.decision), silent ? WHY[silent.reason_code] || "알릴 필요가 없음" : verdict(c)),
       el("h2", { id: "sheet-title" }, plainTitle(silent ? silent.title : c.title)),
       el("p", { class: "lead" }, readable(silent ? silent.reason : c.reason)),
-      silent ? [] : changed(c).map((t) => el("p", {}, t)),
+      silent ? [] : [...changed(c), ...deadlineNotes(c)].map((t) => el("p", {}, t)),
       st && progress(st, true),
       el("dl", {}, facts.map(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])),
       el("div", { class: "row" },

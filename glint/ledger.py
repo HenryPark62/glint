@@ -50,8 +50,9 @@ CREATE TABLE IF NOT EXISTS arrivals (
   event_id TEXT PRIMARY KEY,
   opp_id TEXT NOT NULL,
   version INTEGER NOT NULL,
-  match TEXT NOT NULL,               -- new / changed / duplicate / stale_repost
+  match TEXT NOT NULL,               -- new / changed / duplicate / stale_repost / deadline_conflict
   candidates TEXT NOT NULL DEFAULT '[]',
+  note TEXT NOT NULL DEFAULT '{}',    -- 게시처마다 다르게 적힌 마감일 {"deadline": {source, date, kept}}
   title TEXT NOT NULL, source TEXT NOT NULL, url TEXT,
   raw_text TEXT NOT NULL,
   at TEXT NOT NULL
@@ -130,7 +131,7 @@ CREATE TABLE IF NOT EXISTS reminders (
 );
 """
 
-_JSON_COLUMNS = {"payload", "changes", "candidates", "evidence", "next_action", "errors", "detail", "steps"}
+_JSON_COLUMNS = {"payload", "changes", "candidates", "note", "evidence", "next_action", "errors", "detail", "steps"}
 
 
 def dumps(value: Any) -> str:
@@ -165,6 +166,8 @@ class Ledger:
         have = {r[1] for r in self.conn.execute("PRAGMA table_info(attempts)")}
         if "steps" not in have:
             self.conn.execute("ALTER TABLE attempts ADD COLUMN steps TEXT")
+        if "note" not in {r[1] for r in self.conn.execute("PRAGMA table_info(arrivals)")}:
+            self.conn.execute("ALTER TABLE arrivals ADD COLUMN note TEXT NOT NULL DEFAULT '{}'")
 
     def __enter__(self) -> "Ledger":
         return self
@@ -357,6 +360,11 @@ class Ledger:
         """이 활동을 알린 글들의 경로. 글 하나당 하나씩, 도착 순."""
         return [r["source"] for r in self.all("SELECT source FROM arrivals WHERE opp_id=? ORDER BY rowid", opp_id)]
 
+    def deadline_notes(self, opp_id: str) -> list[dict]:
+        """다른 게시처에 다르게 적힌 마감일. 도착 순. 화면은 더 이른 날짜(kept)로 안내했다고 알린다."""
+        rows = self.all("SELECT note FROM arrivals WHERE opp_id=? ORDER BY rowid", opp_id)
+        return [r["note"]["deadline"] for r in rows if r["note"].get("deadline")]
+
     def timeline(self, opp_id: str) -> list[dict]:
         """공고 하나의 이력을 시간 순으로. kind 는 notice / repost / judgment / action."""
         return self.all(
@@ -364,7 +372,7 @@ class Ledger:
             "SELECT v.at, r, 0 AS k, 'notice' AS kind, v.version AS code, v.source AS text, v.changes AS detail "
             "FROM notice_versions v LEFT JOIN done USING (event_id) WHERE v.opp_id=?1 "
             "UNION ALL SELECT a.at, r, 0, 'repost', a.match, a.source, '{}' FROM arrivals a LEFT JOIN done USING (event_id) "
-            "WHERE a.opp_id=?1 AND a.match IN ('duplicate', 'stale_repost') "
+            "WHERE a.opp_id=?1 AND a.match IN ('duplicate', 'stale_repost', 'deadline_conflict') "
             "UNION ALL SELECT at, recorded_at, 1, 'judgment', COALESCE(decision, 'FAILED'), reason, '{}' "
             "FROM judgments WHERE opp_id=?1 AND affects_state=1 "
             "UNION ALL SELECT at, recorded_at, 2, 'action', action, '', detail FROM user_actions WHERE opp_id=?1 "

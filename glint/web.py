@@ -173,6 +173,7 @@ def _card(db: Ledger, j: dict, today: date, mine: Optional[dict]) -> dict:
         "draft": draft and {k: draft[k] for k in ("draft_id", "subject", "body", "status")},
         "changes": db.version_changes(n.opp_id),
         "sources": db.sources(n.opp_id),
+        "deadline_notes": [d for d in db.deadline_notes(n.opp_id) if d["date"] != (n.deadline and n.deadline.isoformat())],
         "similar": [db.notice(c).title for c in similar],
         "timeline": [{k: t[k] for k in ("at", "kind", "code", "text", "detail")} for t in db.timeline(n.opp_id)],
         # CV 를 넣어 두었으면 공고와 같은 주제·활동 유형이 나온 CV 줄. 판단에는 쓰지 않고 보여 주기만 한다

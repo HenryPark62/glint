@@ -146,6 +146,90 @@ def test_repost_that_adds_missing_eligibility_triggers_a_new_judgment(make):
     assert judgment(r, "B")["decision"] == "NOTIFY"
 
 
+# 게시처마다 제목이 다른 같은 활동 (권인석 님 12/17 재현: D11 은 세 곳, D12 는 두 곳에 제목이 달리 올라왔다)
+D31, D17 = date(2026, 12, 31), date(2026, 12, 17)
+
+
+@pytest.mark.parametrize("a, b, expected", [
+    # 홍보 문구를 붙이거나 활동명을 괄호에 넣은 제목
+    (_n("봄날엔 Ai런 맛 어때? AI 영상 이미지 공모전", "봄날엔", D31), _n("봄날엔 [봄날엔, Ai런 맛 어때?] 공모전", "봄날엔", D31), "same"),
+    (_n("봄날엔 Ai런 맛 어때? AI 영상 이미지 공모전", "봄날엔", D31),
+     _n("[총 상금 400만원] 봄날엔 Ai런 맛 어때? AI 영상 이미지 공모전", "(주)봄날엔", D31), "same"),
+    # 영어 표기와 한글 표기
+    (_n("헤어스트로 토닉 숏폼 챌린지 크리에이터 모집", "한국테라케어", D17), _n("HAIRSTRO 숏폼 챌린지 공모전", "한국테라케어", D17), "same"),
+    # 마감일이 다르면 합치지 않고 비슷한 공고로만 둔다
+    (_n("봄날엔 Ai런 맛 어때? AI 영상 이미지 공모전", "봄날엔", D31), _n("봄날엔 [봄날엔, Ai런 맛 어때?] 공모전", "봄날엔", D17), "candidate"),
+    # 부문이 다른 별개 공고일 수 있는 것
+    (_n("데이터 분석 공모전", "가상재단", D31), _n("데이터 시각화 공모전", "가상재단", D31), "candidate"),
+    (_n("청소년 숏폼 영상 공모전", "가상재단", D31), _n("대학생 숏폼 영상 공모전", "가상재단", D31), "different"),
+    (_n("AI 해커톤", "가상대", D31), _n("데이터 해커톤", "가상대", D31), "different"),  # 활동 형태만 겹친다
+    # 주최가 다르고 겹치는 말이 하나뿐인 실제 공고 (D18 · M39, X01 · X06)
+    (_n("2027년 종로청년창업센터 입주경진대회", "성균관대학교 종로청년창업센터", date(2026, 12, 22)),
+     _n("한국장학재단 2027년 창업기숙사 입주생 모집", "한국장학재단", date(2026, 12, 22)), "different"),
+    (_n("신용보증재단중앙회 캐릭터공모전", "신용보증재단중앙회", date(2026, 12, 14)),
+     _n("우리 동네 무명 공간 명칭 공모", "가평군", date(2026, 12, 14)), "different"),
+])
+def test_match_activity_across_sites(a, b, expected):
+    assert match_activity(a, b) == expected
+    assert match_activity(b, a) == expected
+
+
+def test_same_activity_with_different_titles_is_one_card(make):
+    titles = [("캠퍼스픽", "봄날엔 Ai런 맛 어때? AI 영상 이미지 공모전"), ("링커리어", "봄날엔 [봄날엔, Ai런 맛 어때?] 공모전"),
+              ("위비티", "[총 상금 400만원] 봄날엔 Ai런 맛 어때? AI 영상 이미지 공모전")]
+    events = [notice_event(f"D11{s[0]}", title=t, source=s, deadline="2026년 12월 31일", category="공모전") for s, t in titles]
+    r = make(events)
+    play_all(r)
+    assert r.db.one("SELECT COUNT(*) AS n FROM notices")["n"] == 1
+    assert r.db.sources("OPP-001") == ["캠퍼스픽", "링커리어", "위비티"]
+    for eid in ("D11링", "D11위"):
+        assert (judgment(r, eid)["reason_code"], judgment(r, eid)["affects_state"]) == ("duplicate", 0)
+    # 활동명이 정리하고도 다르면 왜 같은 활동으로 봤는지 밝힌다. 상금 꼬리표만 붙은 제목은 원래 같은 이름이다
+    assert "제목은 「봄날엔 [봄날엔, Ai런 맛 어때?] 공모전」로 달랐지만 주최와 마감일이 같은 활동" in judgment(r, "D11링")["reason"]
+    assert judgment(r, "D11위")["reason"].startswith("이미 받은 공고와 같은 활동")
+
+
+def _conflict_events():
+    return [json.loads(line) for line in (FIELD_EVENTS.parent / "conflict.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def test_a_later_deadline_on_another_site_is_not_a_correction(make):
+    """M22: 위비티는 1/29, 더팀스 목록은 1/30. 바꿨다는 말이 없으니 정정이 아니라 게시처마다 다른 것으로 보고 이른 날짜를 지킨다."""
+    r = make(_conflict_events())
+    play_all(r)
+    a = r.db.one("SELECT match, note FROM arrivals WHERE event_id='DEMO_CONFLICT'")
+    assert a["match"] == "deadline_conflict"
+    assert a["note"]["deadline"] == {"source": "더팀스", "date": "2027-01-30", "kept": "2027-01-29"}
+    assert r.db.notice("OPP-001").deadline == date(2027, 1, 29)
+    assert r.db.notice("OPP-001").version == 1
+    j = judgment(r, "DEMO_CONFLICT")
+    assert (j["decision"], j["reason_code"], j["affects_state"]) == ("SILENT", "deadline_conflict", 0)
+    assert "더 이른 1월 29일로 안내해요" in j["reason"]
+    assert r.db.deadline_notes("OPP-001") == [a["note"]["deadline"]]
+
+
+def test_an_earlier_deadline_on_another_site_is_kept_and_marked(make):
+    """순서가 거꾸로 오면 이른 날짜가 새로 온 것이다. 마감일을 앞당기고 다시 판단하되, 정정이 아니라 다른 게시처 표기라고 남긴다."""
+    first, second = _conflict_events()
+    r = make([{**second, "event_id": "A"}, {**first, "event_id": "B"}])
+    play_all(r)
+    a = r.db.one("SELECT match, note FROM arrivals WHERE event_id='B'")
+    assert a["match"] == "changed"
+    n = r.db.notice("OPP-001")
+    assert (n.deadline, n.version) == (date(2027, 1, 29), 2)
+    assert r.db.version_changes("OPP-001")["deadline"]["other_source"] == "위비티"
+
+
+def test_an_announced_extension_on_another_site_is_still_a_change(make):
+    r = make([
+        notice_event("A", deadline="2026년 12월 28일"),
+        notice_event("B", deadline="2027년 1월 5일 (접수 기간 연장)", source="링커리어"),
+    ])
+    play_all(r)
+    assert r.db.one("SELECT match FROM arrivals WHERE event_id='B'")["match"] == "changed"
+    assert r.db.notice("OPP-001").deadline == date(2027, 1, 5)
+
+
 # --- 근거 검증과 실패 처리 -----------------------------------------------------------
 
 

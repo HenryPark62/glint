@@ -6,10 +6,10 @@ import time
 from datetime import date
 from typing import Any, Optional
 
-from .dedup import activity_key, detect_changes, match_activity
+from .dedup import activity_key, announces_change, detect_changes, match_activity
 from .judge import Judge, JudgeRun
 from .ledger import Ledger, LedgerReader, now_real
-from .normalize import MAX_RAW_CHARS, clean_text, extract_deadline, extract_location, extract_period, make_spans
+from .normalize import MAX_RAW_CHARS, clean_text, extract_deadline, extract_host, extract_location, extract_period, make_spans
 from .schema import (
     ARRIVAL_TYPES,
     Decision,
@@ -34,6 +34,11 @@ _ALERT_CHANGES = {"deadline", "activity_period", "location"}
 
 class NotReady(Exception):
     """아직 처리할 수 없는 이벤트. 문의를 보내지 않았는데 회신이 올 수는 없다."""
+
+
+def _md(iso: str) -> str:
+    """'2027-01-30' → '1월 30일'. 화면 문구와 같은 형식."""
+    return f"{int(iso[5:7])}월 {int(iso[8:10])}일"
 
 
 class Pipeline:
@@ -82,6 +87,18 @@ class Pipeline:
         opp_id, match, version = arrival["opp_id"], arrival["match"], arrival["version"]
         if match == "duplicate":
             reason = f"이미 받은 공고와 같은 활동이고 바뀐 내용이 없어요 (경로: {arrival['source']})."
+            n = self.db.notice(opp_id)
+            if activity_key(arrival["title"], n.host).name != activity_key(n.title, n.host).name:
+                reason = (
+                    f"제목은 「{arrival['title']}」로 달랐지만 주최와 마감일이 같은 활동이에요. "
+                    f"바뀐 내용이 없어 다시 알리지 않았어요 (경로: {arrival['source']})."
+                )
+        elif match == "deadline_conflict":
+            d = arrival["note"]["deadline"]
+            reason = (
+                f"같은 활동인데 {arrival['source']}에는 마감일이 {_md(d['date'])}로 적혀 있어요. "
+                f"게시처마다 달라서 더 이른 {_md(d['kept'])}로 안내해요."
+            )
         elif match == "stale_repost":
             reason = f"정정되기 전 내용이 다시 올라온 글이에요 (경로: {arrival['source']})."
         else:
@@ -107,7 +124,7 @@ class Pipeline:
             opp_id="",
             version=1,
             title=p.title,
-            host=p.host,
+            host=p.host or extract_host(spans),
             category=p.category,
             source=p.source,
             url=p.url,
@@ -127,6 +144,7 @@ class Pipeline:
                 candidates.add(old.opp_id)
 
         changes: dict = {}
+        note: dict = {}
         if same is None:
             new.opp_id = f"OPP-{self.db.one('SELECT COUNT(*) AS n FROM notices')['n'] + 1:03d}"
             match = "new"
@@ -142,7 +160,19 @@ class Pipeline:
             ):
                 match = "stale_repost"
             else:
-                match, new.version = "changed", cur.version + 1
+                if "deadline" in changes and new.source != cur.source and not announces_change(p.title, spans):
+                    # 다른 게시처가 마감일을 다르게 적었고, 바꿨다는 말도 없다. 어느 쪽이 맞는지 모르니
+                    # 정정으로 보지 않고 더 이른 날짜로 안내한다(늦은 날짜를 믿었다가 놓치는 쪽이 더 나쁘다).
+                    kept = min(new.deadline, cur.deadline)
+                    note = {"deadline": {"source": new.source, "date": new.deadline.isoformat(), "kept": kept.isoformat()}}
+                    if new.deadline > cur.deadline:
+                        del changes["deadline"]
+                        new.deadline = cur.deadline
+                    else:
+                        changes["deadline"]["other_source"] = new.source
+                match = "changed" if changes else "deadline_conflict"
+            if match == "changed":
+                new.version = cur.version + 1
                 # 새 글에 빠진 항목은 직전 버전 값을 잇는다.
                 for f in ("host", "category", "url", "deadline", "activity_period", "location"):
                     if getattr(new, f) is None:
@@ -161,6 +191,7 @@ class Pipeline:
             version=new.version,
             match=match,
             candidates=sorted(candidates),
+            note=note,
             title=p.title,
             source=p.source,
             url=p.url,

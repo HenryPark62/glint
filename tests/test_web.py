@@ -248,6 +248,31 @@ def test_inbox(visitor):
     assert "공고 제목" in act(c, "inbox", 400, title=" ", text="")["detail"]
 
 
+def test_pasted_post_from_another_site_joins_the_same_card(visitor):
+    """실제 공고 D11(캠퍼스픽)을 링커리어 제목으로 붙여 넣으면 같은 카드에 합쳐지고, 늦은 마감일은 정정이 아니라 다른 표기로 보인다."""
+    c = visitor()
+    s = act(c, "dataset", dataset="field")["state"]
+    before = len(s["cards"])
+    text = "주최: 봄날엔\n참가 자격: 만 14세 이상 국내 거주 내국인\n접수 마감: 2026-12-31"
+    out = act(c, "inbox", title="봄날엔 [봄날엔, Ai런 맛 어때?] 공모전", text=text)
+    assert out["judged"][0]["decision"] == "SILENT"
+    s = out["state"]
+    assert len(s["cards"]) == before
+    d11 = card(s, "봄날엔 Ai런")
+    assert d11["sources"][-1] == "수신함" and d11["deadline_notes"] == []
+    # 같은 제목인데 마감일만 늦게 적힌 글: 합치되 이른 날짜를 지키고 다르게 적혔다고 알린다
+    later = text.replace("2026-12-31", "2027-01-05")
+    out = act(c, "inbox", title="봄날엔 Ai런 맛 어때? AI 영상 이미지 공모전", text=later)
+    d11 = card(out["state"], "봄날엔 Ai런")
+    assert d11["deadline"] == "2026-12-31"
+    assert d11["deadline_notes"] == [{"source": "수신함", "date": "2027-01-05", "kept": "2026-12-31"}]
+    assert len(out["state"]["cards"]) == before
+    # 제목도 마감일도 다르면 확신할 수 없어 따로 두고, 비슷한 공고라고만 알린다
+    out = act(c, "inbox", title="봄날엔 [봄날엔, Ai런 맛 어때?] 공모전", text=later)
+    assert len(out["state"]["cards"]) == before + 1
+    assert card(out["state"], "[봄날엔, Ai런")["similar"] == [d11["title"]]
+
+
 def make_pdf(lines):
     """글자층이 있는 한 쪽짜리 PDF. 기본 글꼴만 써서 영문으로 만든다."""
     content = "BT /F1 12 Tf 72 720 Td 14 TL " + " ".join(f"({x}) Tj T*" for x in lines) + " ET"

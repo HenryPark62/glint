@@ -136,6 +136,15 @@ def extract_location(spans: list[Span]) -> Optional[str]:
     return None
 
 
+def extract_host(spans: list[Span]) -> Optional[str]:
+    """「주최: …」 줄에서 주최 기관. 붙여 넣은 글과 PDF 는 주최를 따로 받지 않아 원문에서 찾는다."""
+    for s in spans:
+        m = re.match(r"\s*(?:주최(?:\s*[·/]\s*주관)?|주최사|주최 기관|host(?:ed by)?)\s*[:：]\s*(.+)", s.text, re.I)
+        if m and m[1].strip():
+            return m[1].strip()[:60]
+    return None
+
+
 # --- 지원 자격 문장 -----------------------------------------------------------
 
 ELIGIBILITY = re.compile(
