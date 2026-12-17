@@ -1,6 +1,6 @@
 <div align="center">
 
-<h1>Glimy ✦</h1>
+<h1><img src="docs/wordmark.png" alt="Glimy" width="300"></h1>
 
 넘치는 공고 속, 내 기회만 반짝. ✦<br>
 <sub>Your opportunities, in a new light.</sub>
