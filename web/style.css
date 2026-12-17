@@ -740,6 +740,31 @@ dialog.form { padding: 32px; }
 }
 
 /* 「마감일 캘린더에 모두 넣기」: 인사 칸 맨 아래의 작은 버튼 */
+/* 처음 온 사람용 둘러보기. 요약 카드와 같은 흰 카드, 지금 할 단계만 채운 버튼 */
+.tour { margin-top: 18px; padding: 18px 18px 16px; border-radius: 20px; background: var(--card); box-shadow: var(--shadow-1); }
+.tour-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tour-head h2 { font-size: 17px; font-weight: 800; letter-spacing: -0.02em; }
+.tour-x { display: grid; place-items: center; width: 40px; height: 40px; margin: -8px -8px -8px 0; border-radius: 50%; color: var(--ink-2); }
+.tour-x svg { width: 18px; height: 18px; }
+@media (hover: hover) { .tour-x:hover { background: var(--silent-bg); } }
+.tour-steps { margin-top: 12px; list-style: none; display: grid; gap: 4px; }
+.tour-steps li { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px; padding: 10px 0; }
+.tour-steps li + li { border-top: 1px dashed var(--line); }
+.tour-steps .n { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--silent-bg); color: var(--ink-2); font-size: 14px; font-weight: 800; }
+.tour-steps .now .n { background: var(--primary); color: #fff; }
+.tour-steps .done .n { background: var(--mint-tint); color: var(--primary); }
+.tour-steps .n svg { width: 16px; height: 16px; stroke-width: 2.6; }
+.tour-steps .t { padding-top: 3px; font-size: 15px; font-weight: 700; }
+.tour-steps .done .t { color: var(--ink-3); font-weight: 600; }
+.tour-steps .t small { font-size: 13px; font-weight: 600; color: var(--primary); }
+.tour-steps .d { margin-top: 2px; color: var(--ink-2); font-size: 14px; line-height: 1.55; text-wrap: pretty; }
+.tour-steps .solid, .tour-steps .outline { margin-top: 10px; min-height: 40px; font-size: 14px; }
+.tour-steps .wait { margin-top: 6px; color: var(--ink-3); font-size: 13px; }
+.tour-end { margin-top: 8px; color: var(--ink-2); font-size: 14px; }
+@media (max-width: 640px) {
+  .tour { margin: 18px 0 0; }
+  .tour-steps .solid, .tour-steps .outline { min-height: 44px; }
+}
 .cal-all { margin-top: 14px; }
 .cal-all .plain { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 2px; color: var(--primary); font-size: 14px; font-weight: 700; }
 .cal-all .plain svg { width: 18px; height: 18px; }

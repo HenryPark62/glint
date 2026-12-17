@@ -472,7 +472,90 @@ function renderSummary() {
       rings(n, keys),
       S.calendar_count > 0 && el("p", { class: "cal-all" },
         control([`마감일 캘린더에 모두 넣기 · ${S.calendar_count}건`, () => saveCalendar(null), "cal"], "plain")),
-    ] : [el("p", { class: "count-line" }, "아직 확인한 공고가 없어요. 아래에서 공고를 받아 보세요.")]));
+    ].filter(Boolean) : [el("p", { class: "count-line" }, "아직 확인한 공고가 없어요. 아래에서 공고를 받아 보세요.")]));
+}
+
+// --- 처음 온 사람용 둘러보기 ---------------------------------------------------------
+// 심사하는 분이 README 없이도 핵심 흐름(문의 메일 승인 → 회신 받기 → 프로필 바꾸기)을 따라가게 한다.
+// 시연 예제에만 문의와 회신이 준비돼 있으므로 실제 공고에서는 보이지 않는다. 닫으면 맨 아래 시연 줄에서 다시 연다.
+const TOUR_KEY = "glimy.tour";              // "off" 이면 닫은 것
+const TOUR_PROFILE_KEY = "glimy.tour.profile"; // 프로필을 저장했으면 "1". 처음부터 다시 보면 지운다
+const kept = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+const keep = (k, v) => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* 저장소를 막은 브라우저에서는 이번에만 */ } };
+let tourOff = kept(TOUR_KEY) === "off";
+
+function tourSteps() {
+  const r = S.replay;
+  // 회신을 준비해 둔 공고의 메일을 먼저 연다. 다른 메일을 승인하면 회신이 오지 않는다
+  const drafts = S.cards.filter((c) => c.decision === "HOLD" && c.draft?.status === "pending");
+  const answerable = drafts.find((c) => r.reply_prepared_for.includes(c.opp_id));
+  const pending = answerable || drafts[0];
+  const replied = S.cards.some((c) => c.confirmed) || S.silent.some((s) => /회신/.test(s.reason || ""));
+  const sent = replied || S.cards.some((c) => c.draft?.status === "sent_simulated");
+  const ready = r.can_step && r.only_replies && r.reply_for.length > 0;
+  const play = () => act({ action: "play" }, ({ judged }) => `소식 ${judged.length}건을 확인했어요.`);
+  const reply = () => act({ action: "step" }, ({ judged }) => (judged.length ? outcome(judged[0]) : "회신을 확인했어요."));
+  return [
+    {
+      title: "문의 메일 승인하기",
+      text: "자격이 애매한 공고는 주최 측에 물어볼 메일을 미리 써 둬요. 읽어 보고 승인해 보세요. 실제로 보내지는 않아요.",
+      done: sent,
+      act: pending ? ["메일 초안 보기", () => mail(pending), "mail"] : r.can_step && !r.only_replies ? ["공고 모두 받기", play, "play"] : null,
+    },
+    {
+      title: "주최 측 회신 받기",
+      text: "미리 준비해 둔 회신이 와요. Glimy가 회신을 읽고 지원할 수 있는지 다시 판단해요.",
+      done: replied,
+      // 회신을 준비하지 않은 메일만 승인했으면, 회신이 오는 메일을 열어 준다
+      act: ready ? ["회신 받기", reply, "next"] : sent && answerable ? [`‘${plainTitle(answerable.title)}’ 메일 보기`, () => mail(answerable), "mail"] : null,
+      wait: sent ? "준비한 회신을 모두 받았어요." : "1번에서 메일을 승인하면 받을 수 있어요.",
+    },
+    {
+      title: "내 프로필 바꿔 보기",
+      text: "졸업 시기나 관심 유형을 바꾸면 마감 전 공고를 다시 판단해요.",
+      done: kept(TOUR_PROFILE_KEY) === "1",
+      act: ["프로필 열기", profile, "user"],
+    },
+  ];
+}
+
+function renderTour() {
+  const box = $("tour");
+  const on = S.dataset === "sample" && !tourOff;
+  box.hidden = !on;
+  if (!on) return box.replaceChildren();
+  const steps = tourSteps();
+  const now = steps.findIndex((s) => !s.done);
+  const close = () => {
+    tourOff = true;
+    keep(TOUR_KEY, "off");
+    renderTour();
+    renderBar();
+    say("둘러보기를 닫았어요. 맨 아래 시연 줄의 ‘둘러보기’로 다시 열 수 있어요.");
+  };
+  box.replaceChildren(...[
+    el("div", { class: "tour-head" },
+      el("h2", { id: "tour-title" }, now < 0 ? ["다 둘러봤어요 ", star()] : "처음이라면 이렇게 둘러보세요"),
+      el("button", { type: "button", class: "tour-x", "aria-label": "둘러보기 닫기", onclick: close }, icon("x"))),
+    el("ol", { class: "tour-steps" }, steps.map((s, i) =>
+      el("li", { class: s.done ? "done" : i === now ? "now" : "" },
+        el("span", { class: "n", "aria-hidden": "true" }, s.done ? icon("check") : String(i + 1)),
+        el("div", {},
+          el("p", { class: "t" }, s.title, s.done && el("small", {}, " · 했어요")),
+          // 지금 할 단계만 설명과 버튼을 펼친다. 휴대폰에서 공고 카드를 너무 밀어내지 않게
+          i === now && el("p", { class: "d" }, s.text),
+          i === now && s.act && control(s.act, "solid"),
+          i === now && !s.act && s.wait && el("p", { class: "wait" }, s.wait))))),
+    now < 0 && el("p", { class: "tour-end" }, "이제 직접 ‘공고 넣기’로 단톡방 공고를 붙여 넣어 보세요."),
+  ].filter(Boolean)); // replaceChildren 은 false 를 글자로 넣는다
+}
+
+function reopenTour() {
+  tourOff = false;
+  keep(TOUR_KEY, null);
+  renderTour();
+  renderBar();
+  $("tour").scrollIntoView({ behavior: motion(), block: "center" });
 }
 
 /** 캘린더 파일(.ics)을 받는다. c 가 없으면 마감 전인 알림·자격 확인 필요 공고를 모두.
@@ -698,7 +781,7 @@ function renderBar() {
   const step = () => act({ action: "step" }, ({ judged }) =>
     !judged.length ? "마감이 가까운 공고를 확인했어요." : judged.length > 1 ? `공고 ${judged.length}건을 다시 판단했어요.` : outcome(judged[0]));
   const all = () => act({ action: "play" }, ({ judged }) => `소식 ${judged.length}건을 확인했어요.`);
-  const reset = () => act({ action: "reset" }, "벽을 비웠어요. 공고를 하나씩 받아 보세요.");
+  const reset = () => { keep(TOUR_PROFILE_KEY, null); return act({ action: "reset" }, "벽을 비웠어요. 공고를 하나씩 받아 보세요."); };
   const status = r.can_step ? `준비한 소식 ${r.total}건 중 ${r.done}건을 받았어요.`
     : r.waiting_reply ? "문의 메일을 보내면 주최 측 회신이 도착해요." : "준비한 소식을 모두 받았어요.";
   const limited = S.limit?.reached ? ` 오늘 모델 요청 한도(${S.limit.limit}회)를 다 써서 지금은 AI 대신 임시 키워드 규칙으로 판단해요.` : "";
@@ -719,7 +802,8 @@ function renderBar() {
       r.can_step && go(r.only_replies ? "주최 측 회신 받기" : "다음 공고 받기", step, "next", "step", "go"),
       r.can_step && !r.only_replies && go("모두 받기", all, "play", "all"),
       r.done > 0 && go("처음부터 다시 보기", reset, "reset", "reset"),
-      other && go(`${name(other)}로 보기`, swap, "globe", "dataset")));
+      other && go(`${name(other)}로 보기`, swap, "globe", "dataset"),
+      S.dataset === "sample" && tourOff && go("둘러보기", reopenTour, "spark", "tour")));
   $("chip-clock").textContent = `${day(S.clock)} ${S.clock.slice(11, 16)}`;
   $("to-demo").setAttribute("aria-label", `시연 조작 보기, 시연 시계 ${clock}`);
 }
@@ -727,6 +811,7 @@ function renderBar() {
 function render() {
   renderHeader();
   renderSummary();
+  renderTour();
   renderWall();
   renderShelf();
   renderAgent();
@@ -1080,6 +1165,8 @@ function profile(over = {}) {
       },
     });
     if (!out) return;
+    keep(TOUR_PROFILE_KEY, "1"); // 둘러보기의 세 번째 단계. act 가 이미 다시 그렸으므로 둘러보기만 다시 그린다
+    renderTour();
     remember(S.nickname); // 지운 이름도 빈 값으로 적어 둔다. 서버가 장부를 잃어도 기본 이름으로 돌아가지 않게
     // 이름을 바꿨는데 판단이 바뀐 공고는 없으면, 결과 창 대신 짧게 알려 준다
     const moved = out.judged.filter((j) => j.before !== j.decision);

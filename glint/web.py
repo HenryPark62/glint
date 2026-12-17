@@ -240,6 +240,8 @@ def state(db: Ledger) -> dict:
             "only_replies": left == waiting,
             # 지금 회신이 올 수 있는 공고. 문의를 승인했고 그 문의의 회신을 준비해 둔 것만
             "reply_for": sorted({r.pipeline._reply_target(e)[1] for e in ready}),
+            # 회신을 준비해 둔 공고. 문의를 승인하기 전에도 알 수 있어야 둘러보기가 회신이 오는 메일을 먼저 연다
+            "reply_prepared_for": sorted({o for e in replies if (o := r.pipeline._reply_target(e)[1])}),
         },
         "week": db.week_arrivals(),
         "cards": cards,

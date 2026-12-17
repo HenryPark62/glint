@@ -72,6 +72,22 @@ def test_reply_waits_for_approval(visitor):
     assert act(c, "step")["judged"][0]["before"] == "HOLD"
 
 
+def test_guide_knows_which_mail_gets_a_reply(visitor):
+    """처음 온 사람용 둘러보기는 회신을 준비해 둔 공고의 메일을 먼저 연다. 다른 메일을 승인하면 회신이 오지 않는다."""
+    c = visitor()
+    s = act(c, "play")["state"]
+    drafts = [x for x in s["cards"] if x["decision"] == "HOLD" and x["draft"] and x["draft"]["status"] == "pending"]
+    hold = card(s, "예비 창업가")
+    assert len(drafts) == 2 and s["replay"]["reply_prepared_for"] == [hold["opp_id"]]
+    other = next(x for x in drafts if x["opp_id"] != hold["opp_id"])
+    s = act(c, "approve", draft_id=other["draft"]["draft_id"])["state"]
+    assert s["replay"]["reply_for"] == [] and s["replay"]["reply_prepared_for"] == [hold["opp_id"]]
+    s = act(c, "approve", draft_id=hold["draft"]["draft_id"])["state"]
+    assert s["replay"]["reply_for"] == [hold["opp_id"]]
+    s = act(c, "step")["state"]
+    assert s["replay"]["reply_prepared_for"] == [] and card(s, "예비 창업가")["confirmed"]
+
+
 def test_feed_tells_what_happened_in_order(visitor):
     c = visitor()
     assert c.get("/api/state").json()["feed"] == []
