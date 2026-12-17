@@ -434,8 +434,8 @@ def test_judge_run_is_serialisable(make):
     assert JudgeRun(result=json.loads(raw)).result.decision.value == "NOTIFY"
 
 
-# 알려진 오탐: M30 에는 「활동 기간」 줄이 따로 있는데, 점검이 그 앞 「일정」 줄의 시상식 날짜(1/26)까지 기간으로 읽는다. 데이터는 맞다
-KNOWN_DATA_WARNINGS = {"M30: activity_period 2027-01-05~2027-01-15 이 원문에서 읽은 2027-01-05~2027-01-26 와 다릅니다"}
+# 알려진 점검 경고는 없다. (12/17 권인석 님 검토안에서 M30 원문을 고쳐 「일정」 줄 오탐이 사라졌다)
+KNOWN_DATA_WARNINGS: set[str] = set()
 
 
 def test_field_data_is_ready_to_replay():
@@ -461,8 +461,7 @@ def test_real_notices_on_screen_join_both_collections():
 
 
 def test_keyword_judge_decides_every_real_notice(tmp_path):
-    """화면은 아직 임시 키워드 규칙이 판단한다. 실제 공고 51건이 하나도 「확인 불가」로 남지 않아야 한다.
-    M23 은 「일정:」 줄에서 기간을 읽는데, 예전에는 그 줄을 근거로 들지 못해 서버 근거 검사에서 두 번 다 막혔다."""
+    """화면은 아직 임시 키워드 규칙이 판단한다. 실제 공고 51건이 하나도 「확인 불가」로 남지 않아야 한다."""
     _, files, profile = DATASETS["field"]
     with Ledger(tmp_path / "x.db") as db:
         r = Replayer(db, RuleStubJudge())
@@ -470,8 +469,20 @@ def test_keyword_judge_decides_every_real_notice(tmp_path):
         assert all(s.ok for s in r.play())
         latest = db.all("SELECT * FROM judgments WHERE judgment_id IN (SELECT MAX(judgment_id) FROM judgments GROUP BY opp_id)")
         assert len(latest) == 51 and all(j["decision"] for j in latest), [j["event_id"] for j in latest if not j["decision"]]
-        m23 = next(j for j in latest if j["event_id"] == "M23")
-        assert m23["reason_code"] == "schedule_conflict" and [e["role"] for e in m23["evidence"]] == ["period"]
+
+
+def test_keyword_judge_cites_a_bare_schedule_line(make):
+    """「일정: …」처럼 활동 이름 없이 적힌 줄에서 기간을 읽은 공고도 그 줄을 근거로 든다.
+    예전에는 그 줄을 근거로 들지 못해 서버 근거 검사에서 두 번 다 막혔다(마란신 님 공고 M23 옛 원문)."""
+    raw = "2027 일정 해커톤\n지원 자격: 국내 대학생\n접수 마감: 2026년 12월 28일\n일정: 2027년 1월 6일 ~ 1월 20일\n장소: 서울"
+    ev = {"event_id": "S1", "type": "new_notice", "at": "2026-12-14T09:00",
+          "payload": {"title": "2027 일정 해커톤", "host": "가상대", "category": "해커톤", "source": "학교 공지", "raw_text": raw}}
+    r = make([ev])
+    play_all(r)
+    j = judgment(r, "S1")
+    assert j["decision"], "근거 검사에서 막히면 안 된다"
+    roles = [e["role"] for e in json.loads(j["evidence"])] if isinstance(j["evidence"], str) else [e["role"] for e in j["evidence"]]
+    assert "period" in roles
 
 
 def test_joined_event_files_must_not_share_ids(tmp_path):
