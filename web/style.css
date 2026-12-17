@@ -469,7 +469,7 @@ dialog.form { padding: 32px; }
 .form h2 { margin-bottom: 8px; padding-right: 72px; font-size: 28px; line-height: 1.25; font-weight: 800; letter-spacing: -0.02em; }
 .form h2 + p { color: var(--ink-2); }
 .form label, .form legend { display: block; margin: 20px 0 6px; font-weight: 600; }
-.form input:not([type="checkbox"]), .form select, .form textarea {
+.form input:not([type="checkbox"]):not([type="radio"]), .form select, .form textarea {
   width: 100%; min-height: 48px; padding: 10px 12px; border: 1px solid var(--ink-3); border-radius: 12px; background: var(--card); color: var(--ink);
 }
 .form textarea { resize: vertical; line-height: 1.6; }
@@ -744,3 +744,9 @@ dialog.form { padding: 32px; }
 .cal-all .plain { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 2px; color: var(--primary); font-size: 14px; font-weight: 700; }
 .cal-all .plain svg { width: 18px; height: 18px; }
 @media (max-width: 640px) { .cal-all .plain { min-height: 44px; } }
+
+/* 「이건 알려 줬어야 해요」 창: 프로필 때문에 제외한 공고면 프로필을 고치는 길을 따로 한 줄로 */
+.missed-profile { margin-top: 12px; padding: 12px 14px; border-radius: 12px; background: var(--bg); }
+.missed-profile .hint { margin: 0 0 4px; }
+.missed-profile button { min-height: 44px; padding-left: 0; }
+.composer #missed-note { min-height: 96px; }

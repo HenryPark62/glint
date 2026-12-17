@@ -28,13 +28,24 @@ const ACTION = {
   restore: "제외를 취소했어요",
   rejudge: "다시 판단해 달라고 했어요",
   block_type: "이 유형 추천을 껐어요",
+  missed: "‘이건 알려 줬어야 해요’ · 알림으로 옮겼어요",
+  missed_undo: "알림으로 옮긴 것을 되돌렸어요",
 };
+// 「이건 알려 줬어야 해요」에서 고르는 이유. 서버(glint/pipeline.py 의 MISSED_WHY)와 같은 값이다
+const MISSED = {
+  eligible: "지원 자격이 돼요",
+  interested: "관심 있는 활동이에요",
+  schedule: "일정이나 장소가 괜찮아요",
+  other: "다른 이유가 있어요",
+};
+// Glimy 가 제외한 이유에 맞춰 먼저 골라 둘 이유. 프로필 때문에 제외한 경우에는 프로필을 고치는 길도 알려 준다
+const MISSED_DEFAULT = { ineligible: "eligible", major_mismatch: "eligible", interest_mismatch: "interested", schedule_conflict: "schedule", region_mismatch: "schedule" };
 const SOURCE = { faq: "FAQ", organizer_reply: "주최 측 회신 (시뮬레이션)" };
 const KIND = { NOTIFY: "notify", HOLD: "hold", SILENT: "silent" };
 // 판단마다 붙는 아이콘. 판단은 언제나 글자 + 아이콘 + 색으로 보여 준다
 const ICON = { NOTIFY: "bell", HOLD: "q", SILENT: "archive", FAILED: "minus" };
 const VERDICT_ICON = { NOTIFY: "checkc", HOLD: "q", SILENT: "archive", FAILED: "minus" };
-const ACTION_ICON = { approve: "send", reject: "x", exclude_once: "off", restore: "undo", rejudge: "refresh", block_type: "off" };
+const ACTION_ICON = { approve: "send", reject: "x", exclude_once: "off", restore: "undo", rejudge: "refresh", block_type: "off", missed: "bell", missed_undo: "undo" };
 // 실제 공고는 아직 Deep Agents 가 아니라 임시 키워드 규칙이 판단한다. 공고 묶음을 바꿀 때 알려 준다
 const STUB_NOTE = " 아직은 AI 대신 임시 키워드 규칙으로 판단해요.";
 // 문의 메일의 네 단계. 카드와 상세 화면에 지금 어디까지 왔는지 보여 준다
@@ -94,6 +105,7 @@ function me(p) {
 function verdict(c) {
   if (c.decision === null) return "확인하지 못했어요";
   if (c.decision === "SILENT") return c.alert === "no_longer_available" ? "이제 지원할 수 없어요" : "알리지 않았어요";
+  if (c.reason_code === "user_missed") return "내가 알림으로 옮겼어요";
   if (c.decision === "NOTIFY") return c.confirmed ? "지원 자격이 확인됐어요" : "지원할 수 있어요";
   if (c.draft?.status === "sent_simulated") return "답을 기다리고 있어요";
   if (c.draft?.status === "rejected") return "자격이 아직 확인되지 않았어요";
@@ -230,6 +242,7 @@ function actions(c, opened = false) {
     rest: [
       ["이번 활동 제외", run({ action: "exclude" }, "이번 활동만 제외했어요. 같은 유형의 다른 공고는 계속 알려 드릴게요.")],
       c.category && ["이 유형 추천 끄기", run({ action: "block" }, `${c.category} 추천을 껐어요. 내 프로필에서 다시 켤 수 있어요.`)],
+      c.reason_code === "user_missed" && ["알림으로 옮긴 것 되돌리기", run({ action: "missed_undo" }, ({ judged }) => `되돌렸어요. ${outcome(judged.at(-1))}`), "undo"],
       opened && sent,
     ].filter(Boolean),
   };
@@ -519,6 +532,7 @@ function did(f) {
   if (f.alert === "changed" && f.changes.deadline?.other_source) return `${f.changes.deadline.other_source}에 더 이른 마감일이 적혀 있어서 다시 알려 드려요`;
   if (f.alert === "changed") return `${Object.keys(f.changes).filter((k) => MOVED[k]).map((k) => MOVED[k]).join(", ")} 바뀌어서 다시 알려 드려요`;
   if (f.code === "HOLD") return "지원 자격을 확인해야 해요";
+  if (f.reason_code === "user_missed") return "알려 주신 대로 알림에 두었어요";
   return f.alert === "confirmed" ? "지원 자격이 확인됐어요" : "지원할 수 있어요";
 }
 
@@ -527,7 +541,7 @@ function grouped(feed) {
   const out = [];
   for (const f of feed) {
     const last = out.at(-1);
-    if (f.trigger === "user_action" && f.reason_code === "excluded_by_user") continue; // 바로 위에 '제외함'이 있다
+    if (f.trigger === "user_action" && ["excluded_by_user", "user_missed"].includes(f.reason_code)) continue; // 바로 위에 사용자가 한 일이 있다
     if (f.trigger !== "profile_change") out.push(f);
     else if (last?.event_id === f.event_id) last.all.push(f);
     else out.push({ ...f, kind: "recheck", all: [f] });
@@ -735,6 +749,10 @@ const block = (title, ...body) => el("section", {}, el("h3", {}, title), body);
 function historyOf(c) {
   const line = (t) => {
     if (t.kind === "judgment") return `${DECISION[t.code]}: ${readable(t.text)}`;
+    if (t.kind === "action" && t.code === "missed") {
+      const why = [MISSED[t.detail.why], t.detail.note && `“${t.detail.note}”`].filter(Boolean).join(" · ");
+      return why ? `${ACTION.missed} (${why})` : ACTION.missed;
+    }
     if (t.kind === "action") return ACTION[t.code] || t.code;
     if (t.kind === "repost" && t.code === "deadline_conflict") return `${sourceName(t.text)}에서 같은 공고가 왔는데 마감일이 달라서, 더 이른 날짜로 안내해요`;
     if (t.kind === "repost") return `${sourceName(t.text)}에서 같은 공고가 다시 와서 알리지 않았어요`;
@@ -762,6 +780,7 @@ function detail(c, silent = null) {
     ["받은 곳", [...new Set(c.sources.map(sourceName))].join(", ")],
   ].filter(([, v]) => v);
   const hint = repeated ? `${sourceName(silent.source)}에 올라온 글과 같은 활동이라 다시 알리지 않았어요.`
+    : !silent && c.reason_code === "user_missed" ? "내가 알림으로 옮긴 공고예요. 지원하기 전에 원문의 지원 자격을 직접 확인해 주세요."
     : marked ? "형광펜을 친 문장을 보고 판단했어요."
     : "원문의 특정 문장이 아니라 내 프로필 설정에 따라 판단했어요.";
   const { main, rest } = silent ? {} : actions(c, true);
@@ -784,11 +803,13 @@ function detail(c, silent = null) {
       el("dl", {}, facts.map(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])),
       el("div", { class: "row" },
         silent?.can_restore && button("제외 취소하고 다시 판단", restore, "solid"),
+        silent?.can_missed && control(["이건 알려 줬어야 해요", () => missedSheet(c, silent), "bell"], "outline"),
         main && control(main, "solid"),
         !silent && control(["지원서 뼈대", () => outlineSheet(c), "edit"], "outline"),
         !silent && c.calendar && control(["캘린더에 넣기", () => saveCalendar(c), "cal"], "outline")),
       rest && el("div", { class: "row more" }, rest.map((x) => control(x, "plain")))),
     el("div", { class: "paper" },
+      !silent && c.missed && block("내가 남긴 의견", el("p", {}, [MISSED[c.missed.why], c.missed.note && `“${c.missed.note}”`].filter(Boolean).join(" · "))),
       !silent && c.checklist.length > 0 && block("준비 목록", el("ul", { class: "todo" }, c.checklist.map((i) =>
         el("li", {}, el("b", {}, readable(i.label)), el("span", {}, i.quote))))),
       replies.length > 0 && block(SOURCE[replies[0].source_type], replies.map((x) => el("p", { class: "original" }, el("mark", {}, x.quote)))),
@@ -803,6 +824,37 @@ function detail(c, silent = null) {
       historyOf(c)));
   d.classList.add(kind(silent ? "SILENT" : c.decision));
   d.style.setProperty("--font", `"${p.font}"`);
+}
+
+/** 「이건 알려 줬어야 해요」. 알리지 않은 공고를 사용자가 알림으로 옮긴다. 고른 이유와 적은 말은 처리 이력에 남고,
+ *  판정기(모델)는 부르지 않는다. 옮긴 카드의 상세에서 되돌릴 수 있다. */
+function missedSheet(c, s) {
+  const pick = MISSED_DEFAULT[s.reason_code] || "other";
+  const note = el("textarea", { id: "missed-note", rows: "3", maxlength: "200", placeholder: "예: 학교 공지에는 우리 과도 지원할 수 있다고 나와 있어요" });
+  const byProfile = s.reason_code in MISSED_DEFAULT;
+  const onsubmit = async (e) => {
+    e.preventDefault();
+    const why = e.target.querySelector("input[name=missed-why]:checked")?.value;
+    if (!why) return say("어떤 점이 달랐는지 골라 주세요.", true);
+    const title = plainTitle(s.title);
+    if (await act({ action: "missed", opp_id: c.opp_id, why, note: note.value.trim() || null },
+      `알림으로 옮겼어요: ${title}. 마음이 바뀌면 카드 상세에서 되돌릴 수 있어요.`)) $("sheet").close();
+  };
+  sheet("form missed", el("form", { class: "composer", onsubmit },
+    el("h2", { id: "sheet-title" }, "이건 알려 줬어야 해요"),
+    el("p", {}, `「${plainTitle(s.title)}」을 알림으로 옮길게요. Glimy가 알리지 않은 이유: ${readable(s.reason)}`),
+    el("fieldset", {}, el("legend", {}, "어떤 점이 달랐나요?"),
+      el("div", { class: "picks" }, Object.entries(MISSED).map(([v, label]) =>
+        el("label", {}, el("input", { type: "radio", name: "missed-why", value: v, checked: v === pick }), el("span", {}, label))))),
+    el("label", { for: "missed-note" }, "더 알려 줄 것 (선택)"),
+    note,
+    byProfile && el("div", { class: "missed-profile" },
+      el("p", { class: "hint" }, "내 조건이 바뀐 거라면 ‘내 프로필’에서 고쳐 주세요. 비슷한 공고도 새 조건으로 다시 판단해요."),
+      control(["내 프로필 열기", profile, "user"], "plain")),
+    el("p", { class: "hint" }, "알림으로 옮길 때는 AI를 다시 부르지 않아요. 고른 이유는 처리 이력에 남아요."),
+    el("div", { class: "row" },
+      el("button", { type: "submit", class: "solid" }, icon("bell"), "알림으로 옮기기"),
+      button("취소", () => $("sheet").close(), "plain"))));
 }
 
 async function silentDetail(s) {

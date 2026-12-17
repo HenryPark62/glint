@@ -415,11 +415,26 @@ class Ledger:
         return out
 
     def is_excluded(self, opp_id: str) -> bool:
+        return self.user_choice(opp_id) == "exclude_once"
+
+    def user_choice(self, opp_id: str) -> Optional[str]:
+        """이 공고에 사용자가 마지막으로 정한 것. 제외(exclude_once)·제외 취소(restore)·
+        「이건 알려 줬어야 해요」(missed)·그 되돌리기(missed_undo) 중 가장 최근 것, 없으면 None."""
         r = self.one(
-            "SELECT action FROM user_actions WHERE opp_id=? AND action IN ('exclude_once','restore') "
+            "SELECT action FROM user_actions WHERE opp_id=? AND action IN ('exclude_once','restore','missed','missed_undo') "
             "ORDER BY action_id DESC LIMIT 1", opp_id,
         )
-        return bool(r) and r["action"] == "exclude_once"
+        return r["action"] if r else None
+
+    def last_action(self, opp_id: str, action: str) -> Optional[dict]:
+        return self.one("SELECT * FROM user_actions WHERE opp_id=? AND action=? ORDER BY action_id DESC LIMIT 1", opp_id, action)
+
+    def judgment_before_missed(self, opp_id: str) -> Optional[dict]:
+        """「이건 알려 줬어야 해요」로 옮기기 전, Glimy 가 마지막으로 내린 판단."""
+        return self.one(
+            "SELECT * FROM judgments WHERE opp_id=? AND affects_state=1 AND reason_code IS NOT 'user_missed' "
+            "ORDER BY judgment_id DESC LIMIT 1", opp_id,
+        )
 
     def latest_draft(self, opp_id: str) -> Optional[dict]:
         return self.one(

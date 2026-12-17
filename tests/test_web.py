@@ -582,3 +582,70 @@ def test_outline_endpoint(visitor):
     o = c.get(f"/api/outline/{opp}").json()
     assert o["has_cv"] and any("데이터 분석 동아리" in x for x in o["sections"][1]["cv"])
     assert c.get("/api/outline/nope").status_code == 404
+
+
+def attempts(path):
+    with Ledger(ledgers(path)[0]) as db:
+        return db.one("SELECT COUNT(*) AS n FROM attempts")["n"]
+
+
+def test_missed_moves_a_silent_notice_to_alerts_and_back(visitor, tmp_path):
+    """「이건 알려 줬어야 해요」: 이유를 남기고 알림으로 옮긴다. 판정기는 부르지 않고, 되돌리면 원래 판단으로 돌아간다."""
+    c = visitor()
+    s = act(c, "play")["state"]
+    item = next(x for x in s["silent"] if x["can_missed"])
+    before, tried = s["counts"], attempts(tmp_path)
+    note = "학교 공지에는   우리 과도 된다고 했어요"
+    s = act(c, "missed", opp_id=item["opp_id"], why="eligible", note=note)["state"]
+    k = next(x for x in s["cards"] if x["opp_id"] == item["opp_id"])
+    assert (k["decision"], k["reason_code"]) == ("NOTIFY", "user_missed")
+    assert k["missed"] == {"why": "eligible", "note": "학교 공지에는 우리 과도 된다고 했어요", "was": item["reason_code"]}
+    assert k["reason"].startswith("알려 주신 대로 알림으로 옮겼어요.") and item["reason"].rstrip(".") in k["reason"]
+    assert all(x["opp_id"] != item["opp_id"] for x in s["silent"])
+    assert s["counts"]["NOTIFY"] == before["NOTIFY"] + 1 and s["counts"]["SILENT"] == before["SILENT"] - 1
+    assert any(f["kind"] == "action" and f["code"] == "missed" for f in s["feed"])
+    due = [i for i in k["checklist"] if "마감 전에" in i["label"]]
+    assert all("마감" in i["quote"] for i in due)  # 「접수 시작」 줄이 아니라 마감이 적힌 줄
+    assert attempts(tmp_path) == tried  # 모델을 부르지 않았다
+    # 프로필을 바꿔 다시 판단해도 사용자가 옮긴 공고는 그대로 둔다
+    p = {**s["profile"], "regions": [*s["profile"]["regions"], "제주"]}
+    s = act(c, "profile", profile=p)["state"]
+    assert next(x for x in s["cards"] if x["opp_id"] == item["opp_id"])["reason_code"] == "user_missed"
+    # 되돌리기: 그 사이 프로필이 바뀌었으므로 다시 판단한다
+    s = act(c, "missed_undo", opp_id=item["opp_id"])["state"]
+    back = next(x for x in s["silent"] if x["opp_id"] == item["opp_id"])
+    assert back["reason_code"] == item["reason_code"] and back["can_missed"]
+    assert all(x["opp_id"] != item["opp_id"] for x in s["cards"])
+
+
+def test_missed_undo_without_changes_reuses_the_old_judgment(visitor, tmp_path):
+    c = visitor()
+    s = act(c, "play")["state"]
+    item = next(x for x in s["silent"] if x["can_missed"])
+    act(c, "missed", opp_id=item["opp_id"], why="interested")
+    tried = attempts(tmp_path)
+    s = act(c, "missed_undo", opp_id=item["opp_id"])["state"]
+    back = next(x for x in s["silent"] if x["opp_id"] == item["opp_id"])
+    assert (back["reason_code"], back["reason"]) == (item["reason_code"], item["reason"])
+    assert attempts(tmp_path) == tried
+    hist = c.get(f"/api/notice/{item['opp_id']}").json()["timeline"]
+    assert [t["code"] for t in hist if t["kind"] == "action"] == ["missed", "missed_undo"]
+    assert next(t for t in hist if t["code"] == "missed")["detail"]["why"] == "interested"
+
+
+def test_missed_only_where_it_makes_sense(visitor):
+    c = visitor()
+    s = act(c, "play")["state"]
+    for x in s["silent"]:
+        if x["reason_code"] in ("duplicate", "stale_repost", "deadline_conflict", "excluded_by_user", "type_blocked", "closed"):
+            assert not x["can_missed"], x["reason_code"]
+    alert = next(x for x in s["cards"] if x["decision"] == "NOTIFY")
+    assert "알림으로 옮길 수 없는" in act(c, "missed", 400, opp_id=alert["opp_id"], why="other")["detail"]
+    item = next(x for x in s["silent"] if x["can_missed"])
+    assert "이유를 골라" in act(c, "missed", 400, opp_id=item["opp_id"])["detail"]
+    act(c, "missed", 422, opp_id=item["opp_id"], why="because")
+    assert "옮긴 공고가 아니" in act(c, "missed_undo", 400, opp_id=item["opp_id"])["detail"]
+    # 사용자가 제외한 공고는 「제외 취소」가 따로 있다
+    s = act(c, "exclude", opp_id=alert["opp_id"])["state"]
+    mine = next(x for x in s["silent"] if x["opp_id"] == alert["opp_id"])
+    assert mine["can_restore"] and not mine["can_missed"]

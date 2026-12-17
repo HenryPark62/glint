@@ -181,7 +181,14 @@ def _card(db: Ledger, j: dict, today: date, mine: Optional[dict]) -> dict:
         "fit": cvlib.fit(mine, n.title, n.raw_text, n.category),
         # 캘린더 파일로 받을 수 있는지(/api/calendar/<opp_id>.ics). 알림·자격 확인 필요 공고에 날짜가 있을 때
         "calendar": _calendar_open(j["decision"], n, today),
+        # 「이건 알려 줬어야 해요」로 옮긴 공고면 그때 고른 이유와 적은 말
+        "missed": _missed(db, n.opp_id) if j["reason_code"] == "user_missed" else None,
     }
+
+
+def _missed(db: Ledger, opp_id: str) -> Optional[dict]:
+    a = db.last_action(opp_id, "missed")
+    return a and {k: a["detail"].get(k) for k in ("why", "note", "was")}
 
 
 def _calendar_open(decision: Optional[str], n: Notice, today: date) -> bool:
@@ -199,6 +206,7 @@ def state(db: Ledger) -> dict:
     ready = [e for e in replies if r.reply_ready(e)]
     sent = bool(ready)
     silent_now = {j["opp_id"] for j in db.current_judgments() if j["decision"] == "SILENT"}
+    missable = {o for o in silent_now if r.pipeline.can_mark_missed(o)}
     mine = _cv(db)
     # 알렸다가 지원할 수 없게 된 공고는 조용히 지우지 않고 카드로 남긴다
     cards = [
@@ -213,6 +221,8 @@ def state(db: Ledger) -> dict:
             # 「알림에서 제외한 공고」 칸의 흐린 포스터를 벽의 포스터와 같은 그림으로 그리려고 넣는다
             "category": getattr(db.notice(s["opp_id"]), "category", None),
             "can_restore": s["reason_code"] == "excluded_by_user" and s["opp_id"] in silent_now,
+            # 「이건 알려 줬어야 해요」. 지금 그 공고를 알리지 않는 바로 그 판단일 때만(같은 활동의 다른 글에는 없음)
+            "can_missed": s["opp_id"] in missable and s["affects_state"] == 1,
         }
         for s in db.silent_log()
     ]
@@ -345,7 +355,7 @@ class Act(BaseModel):
 
     action: Literal[
         "step", "play", "reset", "dataset", "approve", "reject", "exclude", "restore", "rejudge", "block", "inbox", "profile",
-        "nickname", "cv_clear",
+        "nickname", "cv_clear", "missed", "missed_undo",
     ]
     dataset: Optional[str] = Field(None, max_length=20)
     opp_id: Optional[str] = Field(None, max_length=40)
@@ -356,6 +366,8 @@ class Act(BaseModel):
     text: Optional[str] = Field(None, max_length=20000)
     profile: Optional[Profile] = None
     nickname: Optional[str] = Field(None, max_length=60)  # 앞뒤 공백을 지운 뒤 NICKNAME_MAX 자까지
+    why: Optional[Literal["eligible", "interested", "schedule", "other"]] = None  # 「이건 알려 줬어야 해요」의 이유
+    note: Optional[str] = Field(None, max_length=400)  # 그때 더 적은 말. 공백을 줄인 뒤 MISSED_NOTE_MAX 자까지
 
 
 def _notice_id(db: Ledger, a: Act) -> str:
@@ -527,6 +539,8 @@ def _act(db: Ledger, a: Act) -> dict:
         "profile": lambda: _profile(db, p, a),
         "nickname": lambda: _set_nickname(db, a.nickname),
         "cv_clear": lambda: _clear_cv(db),
+        "missed": lambda: p.mark_missed(_notice_id(db, a), a.why or "", a.note),
+        "missed_undo": lambda: p.undo_missed(_notice_id(db, a)),
     }
     if a.action in ("reset", "dataset"):  # 장부를 통째로 바꾸므로 판단이 달라진 공고를 따로 세지 않는다
         # 부르는 이름과 넣어 둔 CV 는 장부를 바꿔도 그대로 둔다
