@@ -331,10 +331,10 @@ summary { min-height: 44px; display: flex; align-items: center; color: var(--ink
 .asks .outline { flex: none; min-height: 44px; padding: 0 14px; font-size: 14px; }
 .asks .more { margin-top: 8px; color: var(--hold-text); }
 .rec { display: grid; }
-.rec li { display: grid; grid-template-columns: 52px 30px minmax(0, 1fr) auto; align-items: start; gap: 10px; padding: 11px 0; border-top: 1px dashed var(--line); }
-.rec li:first-child { border-top: 0; padding-top: 2px; }
+.rec > li { display: grid; grid-template-columns: 60px 30px minmax(0, 1fr) auto; align-items: start; gap: 10px; padding: 11px 0; border-top: 1px dashed var(--line); }
+.rec > li:first-child { border-top: 0; padding-top: 2px; }
 .rec time { padding-top: 5px; font-size: 14px; font-weight: 800; line-height: 1.3; font-variant-numeric: tabular-nums; }
-.rec time small { display: block; color: var(--ink-3); font-size: 12px; font-weight: 600; }
+.rec time small { display: block; color: var(--ink-3); font-size: 12px; font-weight: 600; white-space: nowrap; } /* 「12월 16일」을 한 줄로 */
 .rec .ic { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 10px; background: var(--silent-bg); color: var(--silent-text); }
 .rec .ic svg { width: 16px; height: 16px; }
 .rec .notify .ic { background: var(--notify-bg); color: var(--notify-text); }
@@ -349,6 +349,25 @@ summary { min-height: 44px; display: flex; align-items: center; color: var(--ink
 .rec .tag { margin-top: 3px; min-height: 24px; font-size: 12px; }
 .rec .tag svg { width: 12px; height: 12px; }
 .rec .empty { display: block; padding: 6px 0; color: var(--ink-2); }
+/* 판단 과정: 판단 줄 아래에 펼치는 단계 목록. 넓은 화면에서는 문장과 판단 표시 칸 아래 전체를 쓴다 */
+.rec .how { grid-column: 3 / -1; min-width: 0; margin-top: -4px; }
+.how-btn {
+  display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 0 2px; flex-wrap: wrap;
+  color: var(--primary); font-size: 13px; font-weight: 700; text-align: start;
+}
+.how-btn svg { width: 14px; height: 14px; stroke-width: 2.2; transition: transform .2s; }
+.how-btn[aria-expanded="true"] svg { transform: rotate(180deg); }
+.how-btn small { color: var(--ink-3); font-size: 12px; font-weight: 600; }
+.how-btn small::before { content: "· "; }
+.how-list { display: grid; gap: 6px; margin: 4px 0 2px; padding: 10px 12px; border-radius: 12px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); }
+.how-list li { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 8px; align-items: start; color: var(--ink-2); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.how-list .step-ic svg { width: 16px; height: 16px; margin-top: 1px; color: var(--primary); }
+.how-list .bad { color: var(--hold-text); }
+.how-list .bad .step-ic svg { color: var(--hold-text); }
+.how-list .try { display: block; margin-top: 4px; color: var(--ink); font-size: 12px; font-weight: 800; }
+.how-list .try:first-child { margin-top: 0; }
+.how-meta { margin: 4px 2px 0; color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) { .how-btn svg { transition: none; } }
 .name { font-weight: 600; text-align: start; }
 @media (hover: hover) { .name:hover { color: var(--primary); text-decoration: underline; text-underline-offset: 4px; } }
 
@@ -588,8 +607,13 @@ dialog.form { padding: 32px; }
   .chip { flex: none; min-height: 44px; }
   .more { min-height: 44px; }
   .add-in-log { display: flex; width: 100%; margin-bottom: 14px; }
-  .rec li { grid-template-columns: 46px 30px minmax(0, 1fr); }
+  .rec > li { grid-template-columns: 52px 30px minmax(0, 1fr); }
+  .rec time small { font-size: 11px; }
   .rec .tag { grid-column: 3; justify-self: start; margin-top: -4px; }
+  .rec .how { grid-column: 3; margin-top: 0; }
+  .how-btn { min-height: 44px; row-gap: 0; }
+  .how-btn small { flex-basis: 100%; }
+  .how-btn small::before { content: none; }
   /* 활동 기록의 공고 이름은 글자 한 줄이라, 누르는 자리를 위아래로 44px 넘게 넓힌다 */
   .rec .name { position: relative; }
   .rec .name::after { content: ""; position: absolute; inset: -14px -4px; }

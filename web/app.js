@@ -482,7 +482,8 @@ function renderShelf() {
 }
 
 // --- Agent 칸 (화면 이름: Glimy 활동 기록) ----------------------------------------------
-// Deep Agents 가 들어올 자리. 지금은 장부에 남은 판단과 사용자의 행동을 영수증처럼 한 줄씩, 최근 것부터 보여 준다.
+// 장부에 남은 판단과 사용자의 행동을 영수증처럼 한 줄씩, 최근 것부터 보여 준다.
+// 판정기가 판단한 줄은 「판단 과정」을 펼쳐 Deep Agents 가 거친 단계(규칙 확인·모델 요청·자료 읽기·결론·근거 확인)를 볼 수 있다.
 
 /** Agent 가 남긴 판단 하나를 한 줄로. */
 function did(f) {
@@ -514,13 +515,79 @@ async function openNotice(f) {
   return c && f.code !== "SILENT" ? detail(c) : silent ? silentDetail(silent) : c && detail(c);
 }
 
+// --- 판단 과정: 판정기가 거친 단계(장부 attempts.steps, 서버 web.judge_trail) ----------------------
+// Deep Agents 판정기는 규칙 확인 → 모델 요청 → 읽기 도구 → 답 순서로 단계를 남긴다. 임시 키워드 규칙은 단계를 남기지 않는다
+const TOOL = { read_notice: "공고 원문", get_profile: "내 프로필", get_history: "이전 기록", read_faq: "FAQ", read_reply: "주최 측 회신" };
+const JUDGE = { deep_agent: "Deep Agents", stub: "임시 키워드 규칙" };
+const howOpen = new Set(); // 펼쳐 둔 「판단 과정」. 화면을 다시 그려도 펼친 채로 둔다
+const thousands = (n) => n.toLocaleString("ko-KR");
+
+/** 판단 과정 버튼 옆의 짧은 요약 */
+function howSummary(h) {
+  if (h.requests) return `${JUDGE.deep_agent} · 모델 요청 ${h.requests}회`;
+  // 규칙에서 끝난 판단(모델 요청 0회). 규칙을 통과했는데 모델을 부르기 전에 멈춘 경우는 판정기 이름만 쓴다
+  const ruled = h.tries.at(-1).steps?.some((s) => s.type === "rules" && !["pass", "skipped_on_retry"].includes(s.result));
+  if (ruled) return `${JUDGE.deep_agent} · 규칙으로 바로 판단`;
+  return JUDGE[h.judge] || h.judge;
+}
+
+/** 시도 하나를 줄 목록으로. 이어서 부른 읽기 도구는 한 줄로 묶는다 */
+function tryLines(t) {
+  if (!t.steps) return [{ ico: "list", text: "임시 키워드 규칙으로 판단했어요. 모델은 부르지 않았어요." }];
+  const out = [];
+  let asked = 0;
+  for (const s of t.steps) {
+    const last = out.at(-1);
+    if (s.type === "rules") {
+      out.push({ ico: "list", text: s.result === "pass" ? "규칙 확인: 바로 거를 조건이 없어서 Deep Agents에게 넘겼어요"
+        : s.result === "skipped_on_retry" ? "다시 판단하는 중이라 규칙 확인은 건너뛰었어요"
+        : `규칙 확인: ${WHY[s.result] || "규칙에 걸림"} · 모델은 부르지 않았어요` });
+    } else if (s.type === "model_request") {
+      out.push({ ico: "spark", text: `모델에게 물었어요 (${++asked}번째)` });
+    } else if (s.type === "tool") {
+      // 읽기 도구가 아니거나 다른 공고를 읽으려던 요청은 서버가 막는다(deep_agent.scope_problem). 막은 것은 따로 한 줄
+      if (!s.ok) out.push({ ico: "off", text: `막은 요청: ${TOOL[s.name] || s.name}${s.refused ? ` · ${s.refused}` : ""}`, bad: true });
+      else if (last?.read) last.read.push(TOOL[s.name] || s.name);
+      else out.push({ ico: "doc", read: [TOOL[s.name] || s.name] });
+    } else if (s.type === "answer") {
+      out.push({ ico: ICON[s.decision] || "checkc", text: `결론: ${DECISION[s.decision] || "알 수 없음"}` });
+    }
+  }
+  if (t.ok) out.push({ ico: "check", text: "근거 확인: 판단에 쓴 문장을 원문에서 찾았어요" });
+  else if (t.answered) out.push({ ico: "x", text: `근거 확인: 원문에서 찾지 못했어요${t.problem ? ` · ${t.problem}` : ""}`, bad: true });
+  else out.push({ ico: "minus", text: `판단하다 멈췄어요${t.problem ? ` · ${t.problem}` : ""}`, bad: true });
+  return out;
+}
+
+/** 활동 기록 한 줄 아래의 「판단 과정」 펼치기 */
+function how(f) {
+  const h = f.how;
+  if (!h) return null;
+  const key = `${f.event_id}|${f.opp_id}`;
+  const id = `how-${key.replace(/[^\w-]/g, "_")}`;
+  const open = howOpen.has(key);
+  const lines = h.tries.flatMap((t, i) => [
+    h.tries.length > 1 && el("li", { class: "try" }, `${i + 1}번째 시도${i ? " (다시 판단)" : ""}`),
+    ...tryLines(t).map((x) => el("li", { class: x.bad ? "bad" : "" },
+      el("span", { class: "step-ic", "aria-hidden": "true" }, icon(x.ico)),
+      el("span", {}, x.read ? `자료 읽기: ${x.read.join(" · ")}` : x.text))),
+  ]).filter(Boolean);
+  const meta = [h.model, h.tokens != null && `토큰 ${thousands(h.tokens)}`, h.requests > 0 && h.ms >= 100 && `${(h.ms / 1000).toFixed(1)}초`].filter(Boolean);
+  return el("div", { class: "how" },
+    el("button", { type: "button", class: "how-btn", "aria-expanded": String(open), "aria-controls": id,
+      onclick: () => { open ? howOpen.delete(key) : howOpen.add(key); renderAgent(); } },
+    "판단 과정", icon("chevd"), el("small", {}, howSummary(h))),
+    el("ol", { class: "how-list", id, hidden: !open, "aria-label": "판단 과정" }, lines),
+    open && meta.length > 0 && el("p", { class: "how-meta" }, meta.join(" · ")));
+}
+
 /** 활동 기록 한 줄: 시각과 날짜, 아이콘, 문장과 공고 이름, 판단 표시 */
 function entry(f) {
-  const row = (cls, ico, text, what, badge) => el("li", { class: cls },
+  const row = (cls, ico, text, what, badge, extra) => el("li", { class: cls },
     el("time", { datetime: f.at }, f.at.slice(11, 16), el("small", {}, ago(f.at))),
     el("span", { class: "ic", "aria-hidden": "true" }, icon(ico)),
     el("div", { class: "line" }, el("p", {}, text), what && el("p", { class: "what" }, what)),
-    badge);
+    badge, extra);
   const name = f.title && button(plainTitle(f.title), () => openNotice(f), "name");
   if (name) name.title = plainTitle(f.title);
   if (f.kind === "action") return row("mine", ACTION_ICON[f.code] || "user", ACTION[f.code] || f.code, name);
@@ -535,7 +602,7 @@ function entry(f) {
   const from = f.trigger === "organizer_reply" ? "주최 측 회신" : f.source === "수신함" ? "붙여 넣은 글" : f.source;
   const ico = f.trigger === "organizer_reply" ? "spark" : f.alert === "changed" ? "edit" : { NOTIFY: "bell", HOLD: "q", SILENT: "skip" }[f.code] || "minus";
   return row(`${kind(f.code)}${f.code === "SILENT" && !f.alert ? " quiet" : ""}`, ico, did(f),
-    [name, from && el("span", { class: "src" }, ` · ${from}`)], tag(f.code));
+    [name, from && el("span", { class: "src" }, ` · ${from}`)], tag(f.code), how(f));
 }
 
 function renderAgent() {

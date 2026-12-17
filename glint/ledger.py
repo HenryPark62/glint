@@ -7,7 +7,7 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Iterator, Optional
+from typing import Any, Iterable, Iterator, Optional
 
 from .schema import Event, Notice, Period, Profile, Span
 
@@ -388,6 +388,23 @@ class Ledger:
             "ORDER BY 1 DESC, 2 DESC, 3 DESC, 4 DESC LIMIT ?", limit,
         )
         return [{k: r[k] for k in r if k not in ("r", "k", "n")} for r in reversed(rows)]
+
+    def judge_runs(self, event_ids: Iterable[str]) -> dict[tuple[str, str], list[dict]]:
+        """판정기를 부른 기록(attempts)을 (event_id, opp_id) 별로, 시도한 순서대로. 활동 기록의 「판단 과정」에 쓴다.
+
+        이벤트 하나에서 공고마다 판정기를 한 번씩(근거 검증에 떨어지면 다시) 부르므로 이 둘이 판단 하나를 가리킨다.
+        사전 차단(precheck)으로 끝난 판단은 판정기를 부르지 않아 기록이 없다.
+        """
+        ids = sorted(set(event_ids))
+        out: dict[tuple[str, str], list[dict]] = {}
+        if not ids:
+            return out
+        rows = self.all(
+            f"SELECT * FROM attempts WHERE event_id IN ({', '.join('?' * len(ids))}) ORDER BY attempt_id", *ids,
+        )
+        for r in rows:
+            out.setdefault((r["event_id"], r["opp_id"]), []).append(r)
+        return out
 
     def is_excluded(self, opp_id: str) -> bool:
         r = self.one(

@@ -88,6 +88,61 @@ def test_feed_tells_what_happened_in_order(visitor):
     assert [f["code"] for f in feed if f["kind"] == "action"] == ["approve"]
 
 
+def test_feed_shows_how_each_notice_was_judged(visitor):
+    c = visitor()
+    feed = act(c, "play")["state"]["feed"]
+    first, repost = feed[0], feed[1]
+    # 임시 키워드 규칙은 단계를 남기지 않는다. 화면은 「규칙으로 판단」 한 줄을 쓴다
+    assert first["how"]["judge"] == "stub" and first["how"]["requests"] == 0
+    assert first["how"]["tries"] == [{"judge": "stub", "ok": True, "answered": True, "steps": None, "problem": None}]
+    # 이미 본 공고는 판정기를 부르기 전에 걸러서 판단 과정이 없다
+    assert repost["reason_code"] == "duplicate" and repost["how"] is None
+    assert all("how" not in f for f in feed if f["kind"] != "judgment")
+
+
+def test_feed_shows_deep_agent_steps_and_retries(visitor, monkeypatch):
+    from glint.judge import JudgeRun
+    from glint.judge.stub import RuleStubJudge
+
+    class Agentish:
+        """Deep Agents 판정기처럼 단계를 남긴다. 첫 시도는 오류로 멈추고, 다시 부르면 답한다."""
+
+        name = "deep_agent"
+
+        def __init__(self):
+            self.calls = 0
+
+        def judge(self, ctx, reader, feedback):
+            self.calls += 1
+            if not feedback:
+                e = RuntimeError("모델 서버 오류 key=AIzaSyA-not-a-real-key-0123456789")
+                e.judge_trace = {"model": "gemini-test", "steps": [{"type": "rules", "result": "pass"}, {"type": "model_request", "n": 1}]}
+                raise e
+            run = RuleStubJudge().judge(ctx, reader, feedback)
+            steps = [
+                {"type": "rules", "result": "skipped_on_retry"},
+                {"type": "model_request", "n": 1, "input_tokens": 900, "output_tokens": 40},
+                {"type": "tool", "name": "read_notice", "args": {"opp_id": ctx.opp_id}, "ok": True, "chars": 1200},
+                {"type": "tool", "name": "get_profile", "args": {}, "ok": True, "chars": 300},
+                {"type": "tool", "name": "write_file", "args": {}, "ok": False, "refused": "write_file 은(는) 쓸 수 없습니다"},
+                {"type": "model_request", "n": 2},
+                {"type": "answer", "by": "result_tool", "decision": run.result.decision.value, "reason_code": run.result.reason_code},
+            ]
+            return JudgeRun(result=run.result, run_id="r-1", model="gemini-test", input_tokens=900, output_tokens=40, steps=steps)
+
+    monkeypatch.setattr(web, "judge", Agentish())
+    c = visitor()
+    h = act(c, "step")["state"]["feed"][0]["how"]
+    assert (h["judge"], h["model"], h["requests"], h["tokens"]) == ("deep_agent", "gemini-test", 3, 940)
+    failed, ok = h["tries"]
+    assert (failed["ok"], failed["answered"]) == (False, False)
+    assert failed["problem"].startswith("모델 서버 오류") and "AIza" not in failed["problem"]  # 예외 이름은 빼고, 키처럼 보이는 글자는 가린다
+    assert ok["ok"] and [s["type"] for s in ok["steps"]] == ["rules", "model_request", "tool", "tool", "tool", "model_request", "answer"]
+    # 도구 인자와 읽은 글자 수는 화면에 보내지 않는다. 막은 도구는 이유를 남긴다
+    assert ok["steps"][2] == {"type": "tool", "name": "read_notice", "ok": True}
+    assert ok["steps"][4] == {"type": "tool", "name": "write_file", "ok": False, "refused": "write_file 은(는) 쓸 수 없습니다"}
+
+
 def test_first_visit_shows_a_filled_wall(visitor):
     s = visitor(empty=False).get("/api/state").json()
     assert [c["decision"] for c in s["cards"]].count("HOLD") == 2 and len(s["silent"]) == 8
