@@ -729,12 +729,55 @@ function how(f) {
     open && meta.length > 0 && el("p", { class: "how-meta" }, meta.join(" · ")));
 }
 
+// --- 바로 알림과 하루 한 번 묶음 알림 ------------------------------------------------
+// 서버가 알린 줄마다 바로(instant) 보낼지, 다음 오전 9시 묶음(digest)에 넣을지 정해 준다(web.py 의 delivery).
+// 실제로 휴대폰 알림을 보내지는 않는다. 「모두 바로」를 고르면 묶지 않고 모두 바로 보낸 것으로 보여 준다
+const ALERTS_KEY = "glimy.alerts"; // "all" 이면 모두 바로. 기본은 급한 것만 바로, 나머지는 하루 한 번
+const BUNDLE_HOUR = 9; // 묶음을 보내는 시각. web.py 의 BUNDLE_HOUR 와 같다
+let alertsAll = kept(ALERTS_KEY) === "all";
+
+function deliveryOf(f) {
+  if (!f.delivery) return null;
+  return f.delivery === "instant" || alertsAll ? "now" : "later";
+}
+
+function renderDigest() {
+  const items = S.feed.filter((f) => f.delivery === "digest");
+  const clock = S.clock.slice(0, 16);
+  const times = [...new Set(items.map((f) => f.bundle_at))].sort();
+  const next = times.find((t) => t > clock);
+  const pick = next || times.at(-1);
+  const seen = new Set();
+  const group = items.filter((f) => f.bundle_at === pick && !seen.has(f.opp_id) && seen.add(f.opp_id));
+  const choose = (all) => () => {
+    alertsAll = all;
+    keep(ALERTS_KEY, all ? "all" : null);
+    renderAgent();
+    say(all ? "모든 알림을 바로 보내요." : "급한 알림만 바로, 나머지는 매일 오전 9시에 모아서 보내요.");
+  };
+  const opt = (label, all) => el("button", { type: "button", "aria-pressed": String(alertsAll === all), onclick: choose(all) }, label);
+  const when = pick && `${day(pick)}(${weekday(pick)}) 오전 ${BUNDLE_HOUR}시`;
+  $("digest").replaceChildren(...[
+    el("div", { class: "digest-h" },
+      el("h3", { id: "digest-title" }, icon("clock"), "알림 받는 방식"),
+      el("div", { class: "seg", role: "group", "aria-label": "알림 받는 방식" }, opt("급한 것만 바로", false), opt("모두 바로", true))),
+    el("p", {}, alertsAll ? "모든 알림을 받는 즉시 보내요."
+      : `마감 3일 이내, 주최 측 회신, 마감 변경은 바로 보내고, 나머지는 매일 오전 ${BUNDLE_HOUR}시에 모아서 보내요.`),
+    !alertsAll && group.length > 0 && el("details", {},
+      el("summary", {}, `${next ? "다음 묶음" : "최근 묶음"} · ${when}${next ? "" : "에 보냄"} · ${group.length}건`, icon("chevd")),
+      el("ul", {}, group.map((f) => el("li", {}, button(plainTitle(f.title), () => openNotice(f), "name"))))),
+    el("p", { class: "note" }, "시연에서는 휴대폰 알림을 실제로 보내지 않아요."),
+  ].filter(Boolean));
+}
+
 /** 활동 기록 한 줄: 시각과 날짜, 아이콘, 문장과 공고 이름, 판단 표시 */
 function entry(f) {
+  const sent = deliveryOf(f);
+  const dl = sent && el("span", { class: `dl ${sent}` }, sent === "now" ? " · 바로 알림" : " · 묶음 알림");
   const row = (cls, ico, text, what, badge, extra) => el("li", { class: cls },
     el("time", { datetime: f.at }, f.at.slice(11, 16), el("small", {}, ago(f.at))),
     el("span", { class: "ic", "aria-hidden": "true" }, icon(ico)),
-    el("div", { class: "line" }, el("p", {}, text), what && el("p", { class: "what" }, what)),
+    el("div", { class: "line" }, el("p", {}, text), (what || dl) && el("p", { class: "what" }, what, dl)),
     badge, extra);
   const name = f.title && button(plainTitle(f.title), () => openNotice(f), "name");
   if (name) name.title = plainTitle(f.title);
@@ -773,6 +816,7 @@ function renderAgent() {
   ].filter(Boolean) : []));
   $("tab-badge").hidden = !waiting.length;
   $("tab-badge").replaceChildren(sr("결정할 일 "), String(waiting.length), sr("건"));
+  renderDigest();
 }
 $("feed-more").onclick = () => { feedOpen = !feedOpen; renderAgent(); };
 

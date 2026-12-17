@@ -347,6 +347,27 @@ summary { min-height: 44px; display: flex; align-items: center; color: var(--ink
 .rec .what .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rec .what .src { flex: none; white-space: pre; }
 .rec .quiet .line p:first-child { color: var(--ink-2); font-weight: 600; }
+.rec .what .dl { flex: none; white-space: pre; font-weight: 700; }
+.rec .what .dl.now { color: var(--primary); }
+.rec .what .dl.later { color: var(--ink-3); }
+/* 알림 받는 방식: 결정할 일 상자 아래, 활동 기록 위의 얇은 상자 */
+.digest { margin-bottom: 14px; padding: 12px 14px; border-radius: 16px; box-shadow: inset 0 0 0 1px var(--line); font-size: 14px; line-height: 1.5; color: var(--ink-2); }
+.digest:empty { display: none; }
+.digest-h { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.digest h3 { display: flex; align-items: center; gap: 6px; color: var(--ink); font-size: 15px; font-weight: 800; }
+.digest h3 svg { width: 16px; height: 16px; }
+.seg { display: inline-flex; padding: 3px; border-radius: 12px; background: var(--silent-bg); }
+.seg button { min-height: 34px; padding: 0 10px; border-radius: 9px; color: var(--ink-2); font-size: 13px; font-weight: 700; }
+.seg button[aria-pressed="true"] { background: var(--card); color: var(--primary); box-shadow: var(--shadow-1); }
+.digest > p { margin-top: 6px; text-wrap: pretty; }
+.digest details { margin-top: 6px; }
+.digest summary { min-height: 32px; display: flex; align-items: center; gap: 4px; color: var(--primary); font-weight: 700; cursor: pointer; }
+.digest summary svg { width: 14px; height: 14px; stroke-width: 2.2; transition: transform .2s; }
+.digest details[open] summary svg { transform: rotate(180deg); }
+.digest ul { list-style: none; margin-top: 2px; }
+.digest li .name { min-height: 32px; color: var(--ink); text-align: start; }
+.digest .note { color: var(--ink-3); font-size: 12px; }
+@media (max-width: 640px) { .seg button { min-height: 40px; } .digest summary, .digest li .name { min-height: 44px; } }
 .rec .tag { margin-top: 3px; min-height: 24px; font-size: 12px; }
 .rec .tag svg { width: 12px; height: 12px; }
 .rec .empty { display: block; padding: 6px 0; color: var(--ink-2); }

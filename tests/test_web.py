@@ -88,6 +88,30 @@ def test_guide_knows_which_mail_gets_a_reply(visitor):
     assert s["replay"]["reply_prepared_for"] == [] and card(s, "예비 창업가")["confirmed"]
 
 
+def test_feed_splits_instant_alerts_from_the_daily_bundle(visitor):
+    """급한 알림(마감 변경, 마감 임박, 주최 측 회신)은 바로, 나머지 새 알림과 자격 확인 필요는 다음 오전 9시 묶음.
+    알리지 않은 판단과 사용자가 직접 한 일에는 알림이 없다. 실제로 휴대폰 알림을 보내지는 않는다."""
+    c = visitor()
+    s = act(c, "play")["state"]
+    hold = card(s, "예비 창업가")
+    act(c, "approve", draft_id=hold["draft"]["draft_id"])
+    feed = act(c, "step")["state"]["feed"]
+    by = lambda **kw: [f for f in feed if all(f.get(k) == v for k, v in kw.items())]
+    assert [f["delivery"] for f in by(alert="changed")] == ["instant"]
+    assert {f["delivery"] for f in by(kind="reminder")} == {"instant"}
+    assert [f["delivery"] for f in by(trigger="organizer_reply")] == ["instant"]
+    first = by(kind="judgment", alert="new")[0]
+    assert (first["at"], first["delivery"], first["bundle_at"]) == ("2026-12-14T09:00", "digest", "2026-12-15T09:00")
+    assert {f["delivery"] for f in by(kind="judgment", alert="needs_check")} == {"digest"}
+    assert {f["delivery"] for f in feed if f["kind"] == "judgment" and not f["alert"]} == {None}
+    assert {f["delivery"] for f in by(kind="action")} == {None}
+    # 붙여 넣은 공고는 사용자가 화면 앞에 있으니 알림을 보내지 않는다
+    s = act(c, "inbox", title="2027 붙여 넣은 해커톤",
+            text="2027 붙여 넣은 해커톤\n지원 자격: 국내 대학생 (졸업 예정자 포함)\n접수 마감: 2027년 1월 20일\n장소: 서울")["state"]
+    pasted = [f for f in s["feed"] if f["kind"] == "judgment" and "붙여 넣은" in (f["title"] or "")]
+    assert pasted and {f["delivery"] for f in pasted} == {None}
+
+
 def test_feed_tells_what_happened_in_order(visitor):
     c = visitor()
     assert c.get("/api/state").json()["feed"] == []

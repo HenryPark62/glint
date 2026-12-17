@@ -13,7 +13,7 @@ import shutil
 import threading
 import time
 from contextlib import contextmanager
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Iterator, Literal, Optional
 
@@ -323,13 +323,44 @@ def judge_trail(runs: list[dict]) -> Optional[dict]:
 
 
 def feed(db: Ledger) -> list[dict]:
-    """활동 기록. 판정기가 판단한 줄에는 「판단 과정」(how)을 붙인다."""
+    """활동 기록. 판정기가 판단한 줄에는 「판단 과정」(how)을, 알린 줄에는 바로 알릴지 묶어 알릴지(delivery)를 붙인다."""
     rows = db.feed()
     runs = db.judge_runs(r["event_id"] for r in rows if r["kind"] == "judgment")
     for r in rows:
         if r["kind"] == "judgment":
             r["how"] = judge_trail(runs.get((r["event_id"], r["opp_id"]), []))
+        r["delivery"], r["bundle_at"] = delivery(db, r)
     return rows
+
+
+URGENT_DAYS = 3  # 마감까지 이만큼 남았으면 묶지 않고 바로 알린다. 마감 임박 알림(reminders)과 같은 기준
+BUNDLE_HOUR = 9  # 하루 한 번 묶음 알림을 보내는 시각
+URGENT_ALERTS = {"confirmed", "changed", "no_longer_available"}  # 회신으로 확인됨, 마감·자격이 바뀜, 이제 지원할 수 없음
+BY_USER = {"profile_change", "user_action"}
+
+
+def delivery(db: Ledger, r: dict) -> tuple[Optional[str], Optional[str]]:
+    """휴대폰 알림을 보낸다면 언제 보낼지. (instant | digest | None, 묶음을 보내는 시각).
+
+    급한 것(마감 3일 이내, 회신으로 바뀐 판단, 마감 변경, 이제 지원할 수 없게 된 공고, 마감 임박 알림)은 바로,
+    나머지 새 알림과 자격 확인 필요는 다음 오전 9시 묶음에 넣는다. 알리지 않은 판단과
+    사용자가 화면에서 직접 한 일(프로필 변경, 붙여 넣은 글, 제외 등)은 알림을 보낼 필요가 없다(None).
+    실제로 휴대폰 알림을 보내지는 않는다. 화면이 활동 기록에 어떻게 나눠 보낼지를 보여 줄 뿐이다.
+    """
+    if r["kind"] == "reminder":
+        return "instant", None
+    if r["kind"] != "judgment" or not r["alert"] or r["trigger"] in BY_USER or r["source"] in ("수신함", "PDF 파일"):
+        return None, None
+    if r["alert"] in URGENT_ALERTS or r["trigger"] == "organizer_reply":
+        return "instant", None
+    at = datetime.fromisoformat(r["at"])
+    n = db.notice(r["opp_id"])
+    if n and n.deadline and (n.deadline - at.date()).days <= URGENT_DAYS:
+        return "instant", None
+    bundle = at.replace(hour=BUNDLE_HOUR, minute=0, second=0, microsecond=0)
+    if at >= bundle:
+        bundle += timedelta(days=1)
+    return "digest", bundle.isoformat(timespec="minutes")
 
 
 def screen_counts(cards: list[dict], silent: list[dict]) -> dict:

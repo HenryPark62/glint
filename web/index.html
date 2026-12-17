@@ -73,6 +73,8 @@
       <!-- 휴대폰에서 공고를 붙여 넣거나 PDF 를 올리는 곳. 넓은 화면에서는 머리말의 같은 버튼을 쓴다 -->
       <button type="button" class="outline add-open add-in-log" data-open="add"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>공고 넣기</button>
       <div id="asks" class="asks" aria-label="결정할 일"></div>
+      <!-- 바로 알림과 하루 한 번 묶음 알림. app.js 의 renderDigest 가 채운다 -->
+      <section id="digest" class="digest" aria-labelledby="digest-title"></section>
       <ol id="feed" class="rec" aria-label="Glimy가 한 일"></ol>
     </aside>
   </div>
