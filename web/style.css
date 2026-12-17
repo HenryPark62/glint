@@ -81,8 +81,9 @@ svg.i { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor;
 
 /* --- 머리말: 로고, 메뉴(밑줄 탭), 공고 넣기, 프로필 ---------------------------------------- */
 .top { position: relative; z-index: 4; display: flex; align-items: center; gap: 28px; min-height: 68px; padding: calc(8px + env(safe-area-inset-top)) var(--side) 4px; }
-.brand { display: flex; align-items: center; gap: 8px; font-size: 23px; font-weight: 800; letter-spacing: -0.03em; }
-.brand img { width: 34px; height: 34px; }
+/* 글자 로고(마란신 님 디자인, 12월 17일). 그림 비율 2.6 : 1 */
+.brand { display: flex; align-items: center; flex: none; }
+.brand img { display: block; width: auto; height: 38px; }
 .menu { display: flex; gap: 6px; align-self: stretch; }
 .menu a { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; color: var(--ink-2); font-size: 15px; font-weight: 600; text-decoration: none; }
 .menu a[aria-current] { color: var(--ink); font-weight: 800; }
@@ -534,8 +535,7 @@ dialog.form { padding: 32px; }
     position: sticky; top: 0; z-index: 5; gap: 8px; min-height: calc(56px + env(safe-area-inset-top));
     padding: env(safe-area-inset-top) 12px 0 16px; background: #f5fbfae6; -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
   }
-  .brand { font-size: 21px; }
-  .brand img { width: 30px; height: 30px; }
+  .brand img { height: 32px; }
   .menu, .top .add-open, .who { display: none; }
   .demo-chip {
     display: inline-flex; align-items: center; gap: 6px; margin-left: auto; min-height: 44px; padding: 0 10px 0 6px;
