@@ -28,6 +28,11 @@ def with_place(eid, place):
     ("수원 컨벤션센터", ["경기"], "NOTIFY", "all_match"),
     ("경기도 수원시", ["서울"], "SILENT", "region_mismatch"),
     ("미국 버클리", ["서울", "온라인"], "SILENT", "region_mismatch"),
+    ("부산 등", ["서울"], "HOLD", "other"),                            # 적힌 곳 말고도 열려 있으면 묻는다
+    ("부산, 대구 등 5개 도시", ["서울"], "HOLD", "other"),
+    ("부산 외 2곳", ["서울"], "HOLD", "other"),
+    ("전국 각지", ["서울"], "HOLD", "other"),
+    ("서울 등", ["서울"], "NOTIFY", "all_match"),
 ])
 def test_region_rule_asks_when_the_place_is_not_decided(make, place, regions, decision, code):
     r = make([with_place("A", place)], regions=regions)
@@ -35,7 +40,12 @@ def test_region_rule_asks_when_the_place_is_not_decided(make, place, regions, de
     j = judgment(r, "A")
     assert (j["decision"], j["reason_code"]) == (decision, code), j["reason"]
     if decision == "HOLD":
-        start = "활동 장소가 아직 정해지지 않았어요" if "추후" in place or "미정" in place or "확정" in place else f"활동 장소({place})만으로는"
+        if any(w in place for w in (" 등", " 외 ", "각지", "전국")):
+            start = "활동 장소가 여러 곳으로 열려 있어요"
+        elif any(w in place for w in ("추후", "미정", "확정")):
+            start = "활동 장소가 아직 정해지지 않았어요"
+        else:
+            start = f"활동 장소({place})만으로는"
         assert j["reason"].startswith(start) and "장소: " not in j["reason"], j["reason"]
 
 

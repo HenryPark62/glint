@@ -71,6 +71,8 @@ _UNSETTLED = re.compile(
     r"|(?:공지|안내|발표|통보)\s*예정|협의|TBD|TBA",
     re.I,
 )
+# 「부산 등」, 「부산 외 2곳」, 「전국 각지」처럼 적힌 곳 말고도 열려 있는 장소(정은 님 1차 독립 테스트에서 찾은 유형)
+_OPEN_PLACE = re.compile(r"(?<![가-힣])(?:등|외)(?![가-힣])|등지|각지|여러\s*(?:곳|지역)|전국")
 # 장소에 적힌 지역. 이 이름을 읽어야 「갈 수 있는 지역 밖」이라고 단정한다. 도 이름 없이 시 이름만 적는 경우가 많아 주요 시도 넣었다.
 # 이름 뒤에 한글이 바로 붙으면 지역으로 읽지 않는다(경기장, 충남대학교, 세종문화회관, 고양이). 그런 장소는 모델이 판단한다
 _AREA = {
@@ -173,11 +175,15 @@ class RuleStubJudge:
         areas = {_AREA[m[1]] for m in _AREA_NAME.finditer(loc or "")} | ({"온라인"} if loc and _ONLINE.search(loc) else set())
         if p.regions and loc and not any(r in loc for r in p.regions) and not areas & set(p.regions):
             where = find(r"장소|지역|활동지", "location")[:1]
-            if areas:
+            opened = bool(_OPEN_PLACE.search(loc))
+            if areas and not opened:
                 return silent("region_mismatch", f"활동 장소({loc})가 갈 수 있는 지역 밖이에요.", where)
-            # 지역 이름이 없다. 장소가 아직 정해지지 않았거나(정은 님 1차 독립 테스트에서 찾은 유형) 건물 이름만 있다.
+            # 적힌 곳 말고도 열려 있거나, 아직 정해지지 않았거나, 건물 이름만 있다(정은 님 1차 독립 테스트에서 찾은 유형).
             # 지역 밖으로 단정하지 않고 묻는다. 지역 규칙 결과(region_mismatch)로 내면 Deep Agents 가 모델 없이 끝내므로 other 로 낸다
-            if _UNSETTLED.search(loc):
+            if opened:
+                reason = f"활동 장소가 여러 곳으로 열려 있어요({loc}). 갈 수 있는 지역에서도 참여할 수 있는지 확인이 필요해요."
+                question = "갈 수 있는 지역에서도 참여할 수 있는지 확인해 보셨나요?"
+            elif _UNSETTLED.search(loc):
                 reason = f"활동 장소가 아직 정해지지 않았어요({loc}). 장소가 정해지면 갈 수 있는 지역인지 확인이 필요해요."
                 question = "활동 장소가 정해지면 갈 수 있는 곳인지 확인해 보셨나요?"
             else:
