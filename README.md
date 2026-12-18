@@ -7,7 +7,7 @@
 
 <br>
 
-<a href="https://glint-8l41.onrender.com"><img src="docs/screenshot.png" width="880" alt="Glimy 첫 화면. 맨 위에 Glimy 글자 로고, 공고 · 제외된 공고 · 활동 기록 메뉴, 공고 넣기와 란신 님 프로필 단추가 있다. 왼쪽에는 큰 글씨 슬로건 「넘치는 공고 속, 내 기회만 반짝. ✦」 아래로 「안녕하세요, 란신 님!」 인사와 「이번 주 공고 11건을 확인했어요.」, 공고 11칸이 3칸으로 걸러지는 그림, 알림 1건 · 자격 확인 필요 2건 · 제외된 공고 8건이 있다. 오른쪽 「이번 주 챙길 공고」에는 티켓 모양 카드 3장이 걸려 있다. 카드마다 포스터 아래쪽에 알림 또는 자격 확인 필요 스티커가 붙어 있고, 절취선 아래에 D-3 같은 남은 날과 마감일, 판단 문장, 이유, 문의 진행 막대, 큰 버튼이 있다. 아래에는 흐린 포스터로 모은 알림에서 제외한 공고 칸과, 맨 위에 주최 측에 보낼 문의가 노란 상자로 놓인 Glimy 활동 기록 칸이 있고, 맨 아래에는 점선으로 된 시연 조작 줄이 있다."></a>
+<a href="https://glint-8l41.onrender.com"><img src="docs/screenshot.png" width="880" alt="Glimy 첫 화면. 맨 위에 Glimy 글자 로고, 공고 · 제외된 공고 · 활동 기록 메뉴, 공고 넣기와 란신 님 프로필 단추가 있다. 왼쪽에는 큰 글씨 슬로건 「넘치는 공고 속, 내 기회만 반짝. ✦」 아래로 「안녕하세요, 란신 님!」 인사와 「이번 주 공고 11건을 확인했어요.」, 공고 11칸이 3칸으로 걸러지는 그림, 알림 1건 · 자격 확인 필요 2건 · 제외된 공고 8건이 있다. 그 아래 「마감일 캘린더에 모두 넣기 · 3건」 줄과, 처음 온 사람을 위한 「처음이라면 이렇게 둘러보세요」 세 단계(문의 메일 승인하기 → 주최 측 회신 받기 → 내 프로필 바꿔 보기)가 있다. 오른쪽 「이번 주 챙길 공고」 제목 옆에는 「CV로 나와 맞는 공고 보기」 단추가 있고, 티켓 모양 카드 3장이 걸려 있다. 카드마다 포스터 아래쪽에 알림 또는 자격 확인 필요 스티커가 붙어 있고, 절취선 아래에 D-3 같은 남은 날과 마감일, 판단 문장, 이유, 문의 진행 막대, 큰 버튼이 있다. 아래에는 흐린 포스터로 모은 알림에서 제외한 공고 칸과, 맨 위에 주최 측에 보낼 문의가 노란 상자로 놓인 Glimy 활동 기록 칸이 있다."></a>
 
 ![Python 3.11](https://img.shields.io/badge/Python-3.11-0B7C78?style=flat-square&logo=python&logoColor=white) ![LangChain Deep Agents](https://img.shields.io/badge/LangChain-Deep_Agents-0B7C78?style=flat-square&logo=langchain&logoColor=white) ![FastAPI](https://img.shields.io/badge/FastAPI-0B7C78?style=flat-square&logo=fastapi&logoColor=white) ![SQLite](https://img.shields.io/badge/SQLite-0B7C78?style=flat-square&logo=sqlite&logoColor=white) ![Render](https://img.shields.io/badge/Render-0B7C78?style=flat-square&logo=render&logoColor=white)
 
@@ -147,7 +147,7 @@ GLINT는 ‘반짝이는 빛’이라는 뜻. 전공과 역량이 다른 다섯 
 ## 써 보기
 
 <p>
-<img src="docs/detail.png" width="65%" alt="공고 상세 화면. 왼쪽 호박색 바탕에 자격 확인 필요 표시와 「지원 자격을 확인해 보세요」, 이유, 문의 진행 네 단계(메일 초안 → 승인하고 보내기 → 주최 측 회신 → 다시 판단) 중 메일 초안까지 끝났다는 표시가 있고, 오른쪽 원문에서 판단에 쓴 두 문장에 형광펜이 그어져 있다.">
+<img src="docs/detail.png" width="65%" alt="공고 상세 화면. 왼쪽 호박색 바탕에 자격 확인 필요 표시와 「지원 자격을 확인해 보세요」, 이유, 문의 진행 네 단계(메일 초안 → 승인하고 보내기 → 주최 측 회신 → 다시 판단) 중 메일 초안까지 끝났다는 표시가 있고, 아래에 메일 초안 보기 · 지원서 뼈대 · 캘린더에 넣기 단추가 있다. 오른쪽 원문에서 판단에 쓴 두 문장에 형광펜이 그어져 있다.">
 <img src="docs/mail.png" width="33%" alt="주최 측에 지원 자격을 묻는 메일 초안 화면. 보내기 전에 고칠 수 있고 발송과 회신은 시뮬레이션이라는 안내, 문의 진행 네 단계, 고칠 수 있는 제목과 내용, 발송 승인 단추가 있다.">
 </p>
 
