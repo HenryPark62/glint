@@ -784,6 +784,7 @@ dialog.form { padding: 32px; }
 .tour-end { margin-top: 8px; color: var(--ink-2); font-size: 14px; }
 @media (max-width: 640px) {
   .tour { margin: 18px 0 0; }
+  .spot + .tour { margin: 22px var(--side) 4px; } /* 휴대폰에서는 app.js 의 placeTour 가 카드 아래로 옮긴다 */
   .tour-steps .solid, .tour-steps .outline { min-height: 44px; }
 }
 .cal-all { margin-top: 14px; }

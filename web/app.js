@@ -558,6 +558,17 @@ function reopenTour() {
   $("tour").scrollIntoView({ behavior: motion(), block: "center" });
 }
 
+// 휴대폰(640px 이하)에서는 둘러보기를 「이번 주 챙길 공고」 카드 아래에 둔다. 첫 화면에 공고 카드가 먼저 보이게.
+// 보이는 순서와 읽는 순서(키보드, 화면 읽기)가 같도록 CSS 로 순서만 바꾸지 않고 자리를 옮긴다. 넓어지면 인사 아래로 돌려놓는다
+const PHONE = matchMedia("(max-width: 640px)");
+function placeTour() {
+  const box = $("tour");
+  if (PHONE.matches) { if (box.previousElementSibling !== $("spot")) $("spot").after(box); }
+  else if (box.previousElementSibling !== $("summary")) $("summary").after(box);
+}
+PHONE.addEventListener("change", placeTour);
+placeTour();
+
 /** 캘린더 파일(.ics)을 받는다. c 가 없으면 마감 전인 알림·자격 확인 필요 공고를 모두.
  *  서버가 내려받기(attachment)로 보내므로 화면은 그대로 남고, 휴대폰은 캘린더 앱이 받아 준다. */
 function saveCalendar(c) {
