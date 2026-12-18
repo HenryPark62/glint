@@ -1,7 +1,9 @@
-"""서버 전체의 하루 모델 요청 한도.
+"""하루 모델 요청 한도: 서버 전체 한도와 접속자(브라우저) 한 명의 한도.
 
 공개 주소에서는 누구나 공고를 붙여 넣고 프로필을 바꿀 수 있다. 그때마다 모델을 부르면 비용에 끝이 없으므로,
 하루(한국 시각) 모델 요청 수가 한도에 닿으면 그날 남은 판정은 키워드 규칙이 대신한다.
+한 사람이 하루치를 다 쓰지 못하게 접속자마다 따로도 센다(GLINT_VISITOR_REQUESTS). 접속자는 화면 쪽이 VISITOR 에 적어 준다.
+접속자별 사용량은 메모리에만 두므로 서버를 다시 켜면 0부터 센다.
 
 세는 단위는 판정기가 보고한 모델 요청(steps 의 model_request) 수다. 규칙만으로 끝난 판정은 0회로 센다.
 사용량은 파일에 적어 서버를 다시 켜도 이어지지만, Render 무료 서버처럼 잠들 때 디스크가 비는 곳에서는 깨어날 때 0부터 다시 센다.
@@ -13,12 +15,17 @@ from __future__ import annotations
 import json
 import os
 import threading
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 
 KST = timezone(timedelta(hours=9))
 DEFAULT_REQUESTS = 200  # 판정 한 건에 보통 2회. 하루 공고 100건쯤
+DEFAULT_VISITOR_REQUESTS = 40  # 접속자 한 명. 시연 예제를 처음부터 끝까지 따라가면 30회쯤
+
+# 지금 판정을 부른 접속자(화면의 쿠키 값). 화면 밖(명령줄, 미리 판정)에서는 None 이라 접속자 한도를 세지 않는다
+VISITOR: ContextVar[Optional[str]] = ContextVar("glint_visitor", default=None)
 
 
 def _today() -> str:
@@ -34,30 +41,49 @@ def _requests(run: Any) -> int:
 
 
 class DailyLimit:
-    """판정기를 감싼다. 한도 안에서는 inner, 한도를 넘으면 fallback 이 판단한다."""
+    """판정기를 감싼다. 한도 안에서는 inner, 서버 한도나 지금 접속자의 한도를 넘으면 fallback 이 판단한다."""
 
-    def __init__(self, inner: Any, fallback: Any, limit: int, path: Optional[Path] = None, today: Callable[[], str] = _today):
+    def __init__(self, inner: Any, fallback: Any, limit: int, path: Optional[Path] = None, today: Callable[[], str] = _today,
+                 per_visitor: Optional[int] = None):
         self.inner, self.fallback, self.limit, self.path, self.today = inner, fallback, limit, path, today
+        self.per_visitor = per_visitor
         self._lock = threading.Lock()
         self._day, self._used = self._load()
+        self._visitors: dict[str, int] = {}
 
     @property
     def name(self) -> str:
-        return self.fallback.name if self.reached else self.inner.name
+        return self.fallback.name if self.reached or self.visitor_reached else self.inner.name
 
     @property
     def reached(self) -> bool:
+        """서버 전체 한도에 닿았는가."""
         with self._lock:
             self._roll()
             return self._used >= self.limit
 
+    @property
+    def visitor_reached(self) -> bool:
+        """지금 접속자가 자기 한도에 닿았는가. 접속자를 모르거나 접속자 한도가 없으면 False."""
+        who = VISITOR.get()
+        if self.per_visitor is None or who is None:
+            return False
+        with self._lock:
+            self._roll()
+            return self._visitors.get(who, 0) >= self.per_visitor
+
     def usage(self) -> dict:
         with self._lock:
             self._roll()
-            return {"used": self._used, "limit": self.limit, "reached": self._used >= self.limit}
+            out: dict[str, Any] = {"used": self._used, "limit": self.limit, "reached": self._used >= self.limit}
+            who = VISITOR.get()
+            if self.per_visitor is not None and who is not None:
+                mine = self._visitors.get(who, 0)
+                out["visitor"] = {"used": mine, "limit": self.per_visitor, "reached": mine >= self.per_visitor}
+            return out
 
     def judge(self, ctx: Any, reader: Any, feedback: list[str]) -> Any:
-        if self.reached:
+        if self.reached or self.visitor_reached:
             return self.fallback.judge(ctx, reader, feedback)
         try:
             run = self.inner.judge(ctx, reader, feedback)
@@ -72,11 +98,15 @@ class DailyLimit:
     def _roll(self) -> None:
         if self._day != self.today():
             self._day, self._used = self.today(), 0
+            self._visitors.clear()
 
     def _add(self, n: int) -> None:
+        who = VISITOR.get()
         with self._lock:
             self._roll()
             self._used += n
+            if who is not None:
+                self._visitors[who] = self._visitors.get(who, 0) + n
             self._save()
 
     def _load(self) -> tuple[str, int]:
@@ -99,10 +129,12 @@ class DailyLimit:
 
 
 def with_daily_limit(judge: Any, path: Optional[Path] = None) -> Any:
-    """키워드 규칙 판정기는 비용이 없으므로 그대로 둔다. 한도는 환경 변수 GLINT_DAILY_REQUESTS."""
+    """키워드 규칙 판정기는 비용이 없으므로 그대로 둔다. 한도는 환경 변수 GLINT_DAILY_REQUESTS(서버 전체)와
+    GLINT_VISITOR_REQUESTS(접속자 한 명)."""
     if judge.name == "stub":
         return judge
     from .stub import RuleStubJudge
 
     limit = int(os.environ.get("GLINT_DAILY_REQUESTS", DEFAULT_REQUESTS))
-    return DailyLimit(judge, RuleStubJudge(), limit, path)
+    per_visitor = int(os.environ.get("GLINT_VISITOR_REQUESTS", DEFAULT_VISITOR_REQUESTS))
+    return DailyLimit(judge, RuleStubJudge(), limit, path, per_visitor=per_visitor)

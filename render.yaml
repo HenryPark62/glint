@@ -6,9 +6,21 @@ services:
     runtime: python
     plan: free
     region: singapore
-    buildCommand: pip install -r requirements.txt
+    # 실제 모델 판정기(Deep Agents)를 쓰므로 판정기 패키지까지 깐다
+    buildCommand: pip install -r requirements-agent.txt
     startCommand: python -m uvicorn glint.web:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /healthz
     envVars:
       - key: PYTHON_VERSION
         value: 3.11.9
+      # 실제 모델 판정기. 김범구 님이 12/15–18에 실제 공고로 확인한 모델과 같다
+      - key: GLINT_JUDGE
+        value: glint.judge.deep_agent:build
+      - key: GLINT_MODEL
+        value: gemini:gemini-flash-latest
+      # 하루 모델 요청 한도. 판정 한 건에 보통 2회. 넘으면 그날은 키워드 규칙이 대신 판단한다
+      - key: GLINT_DAILY_REQUESTS     # 서버 전체
+        value: "200"
+      - key: GLINT_VISITOR_REQUESTS   # 접속자(브라우저) 한 명
+        value: "40"
+      # 키(GOOGLE_API_KEY)는 이 파일에 적지 않는다. Render 대시보드 → Environment 에만 넣는다

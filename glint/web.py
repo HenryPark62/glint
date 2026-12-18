@@ -28,7 +28,7 @@ from . import cv as cvlib
 from . import ics
 from . import pdf
 from .judge import load_judge
-from .judge.limit import with_daily_limit
+from .judge.limit import VISITOR, with_daily_limit
 from .ledger import Ledger
 from .pipeline import Pipeline
 from .replay import DATASETS as ALL_DATASETS
@@ -59,7 +59,7 @@ NICKNAME_MAX = 20
 
 app = FastAPI(title="Glimy", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(GZipMiddleware, minimum_size=1000)
-# 공개 주소에서 모델 비용이 끝없이 늘지 않게 하루 모델 요청 수를 막는다 (GLINT_DAILY_REQUESTS)
+# 공개 주소에서 모델 비용이 끝없이 늘지 않게 하루 모델 요청 수를 막는다 (서버 전체 GLINT_DAILY_REQUESTS, 접속자 한 명 GLINT_VISITOR_REQUESTS)
 judge = with_daily_limit(load_judge(), ROOT / "var" / "daily_usage.json")
 
 # 공고는 외부에서 온 글이다. 화면에서 텍스트로만 넣지만, 만약을 위해 다른 곳의 스크립트와 화면도 막아 둔다.
@@ -115,7 +115,9 @@ def _seed_ledger(key: str = "sample") -> Path:
         if seed_matches(ready, events, profile, getattr(judge, "inner", judge).name):
             shutil.copyfile(ready, path)
         else:
-            build_seed(path, events, profile, judge, key)
+            # 없으면 키워드 규칙으로 채운다. 모델로 채우면 무료 서버가 깰 때마다 첫 방문자가 몇 분을 기다리고 비용도 든다.
+            # 화면은 장부의 judge 값(seed_judge)을 보고 처음 받아 둔 공고를 누가 판단했는지 알린다
+            build_seed(path, events, profile, getattr(judge, "fallback", judge), key)
         _seeds[key] = path
     return path
 
@@ -135,8 +137,12 @@ def session(request: Request, response: Response) -> Iterator[Ledger]:
             _sweep()
             shutil.copyfile(_seed_ledger(), path)
         lock = _locks.setdefault(sid, threading.Lock())
-    with lock, Ledger(path) as db:  # 같은 사람이 버튼을 연달아 눌러도 하나씩 처리한다
-        yield db
+    token = VISITOR.set(sid)  # 하루 모델 요청 한도를 접속자마다 센다
+    try:
+        with lock, Ledger(path) as db:  # 같은 사람이 버튼을 연달아 눌러도 하나씩 처리한다
+            yield db
+    finally:
+        VISITOR.reset(token)
 
 
 # --- 화면에 보낼 값 -----------------------------------------------------------------
@@ -230,6 +236,8 @@ def state(db: Ledger) -> dict:
         "clock": db.clock,
         "judge": judge.name,
         "limit": judge.usage() if hasattr(judge, "usage") else None,
+        # 처음 받아 둔 장부를 판단한 판정기. 「처음부터 다시 보기」를 누르면 None
+        "seed_judge": _meta_or_none(db, "judge"),
         "dataset": dataset_of(db),
         "datasets": {k: v[0] for k, v in DATASETS.items()},
         "replay": {

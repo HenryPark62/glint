@@ -839,7 +839,10 @@ function renderBar() {
   const reset = () => { keep(TOUR_PROFILE_KEY, null); return act({ action: "reset" }, "벽을 비웠어요. 공고를 하나씩 받아 보세요."); };
   const status = r.can_step ? `준비한 소식 ${r.total}건 중 ${r.done}건을 받았어요.`
     : r.waiting_reply ? "문의 메일을 보내면 주최 측 회신이 도착해요." : "준비한 소식을 모두 받았어요.";
-  const limited = S.limit?.reached ? ` 오늘 모델 요청 한도(${S.limit.limit}회)를 다 써서 지금은 AI 대신 임시 키워드 규칙으로 판단해요.` : "";
+  const limited = S.limit?.reached ? ` 오늘 모델 요청 한도(${S.limit.limit}회)를 다 써서 지금은 AI 대신 임시 키워드 규칙으로 판단해요.`
+    : S.limit?.visitor?.reached ? ` 이 브라우저에서 오늘 쓸 수 있는 모델 요청(${S.limit.visitor.limit}회)을 다 써서 지금은 AI 대신 임시 키워드 규칙으로 판단해요.`
+    // 미리 판정해 둔 장부가 없으면 서버가 첫 장부를 키워드 규칙으로 채운다. 새로 판단하는 공고부터 모델이 판단한다
+    : S.judge !== "stub" && S.seed_judge === "stub" ? " 처음 받아 둔 공고는 임시 키워드 규칙이 미리 판단했어요. 새로 판단하는 공고부터 Deep Agents가 판단해요." : "";
   // 시연 예제와 실제 공고를 바꿔 본다. 실제 공고는 아직 임시 키워드 규칙이 판단하므로 바꿀 때 알려 준다
   const other = Object.keys(S.datasets).find((k) => k !== S.dataset);
   const name = (k) => S.datasets[k];
