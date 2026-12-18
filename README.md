@@ -51,12 +51,12 @@ GLINT는 ‘반짝이는 빛’이라는 뜻. 전공과 역량이 다른 다섯 
     <td align="center" valign="top" width="20%">
       <a href="https://github.com/HenryPark62"><img src="https://github.com/HenryPark62.png?size=240" width="112" alt="박우진"></a><br>
       <b>박우진</b><br>
-      <sub>성균관대학교<br>의학과</sub>
+      <sub>성균관대학교<br>대학원 의학과</sub>
     </td>
     <td align="center" valign="top" width="20%">
       <a href="https://github.com/jechoi2026-00"><img src="https://github.com/jechoi2026-00.png?size=240" width="112" alt="최정은"></a><br>
       <b>최정은</b><br>
-      <sub>성균관대학교<br>의학과</sub>
+      <sub>성균관대학교<br>대학원 의학과</sub>
     </td>
   </tr>
   <tr>
