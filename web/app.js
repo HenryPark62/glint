@@ -700,13 +700,16 @@ function tryLines(t) {
   return out;
 }
 
-/** LangSmith 기록 ID 한 줄. 화면에는 앞 8자리만 쓰고, 「복사」는 전체 ID를 복사한다. LangSmith 에서 이 시도의 추적을 찾을 때 쓴다 */
+/** 판정 시도의 실행 ID 한 줄. 화면에는 앞 8자리만 쓰고, 「복사」는 전체 ID를 복사한다.
+ *  LangSmith 추적이 켜져 있으면(S.tracing) LangSmith 에서 이 시도의 추적을 찾는 ID 이고, 꺼져 있으면 장부에만 남는 ID 다 */
 function runLine(id) {
+  const label = S.tracing ? "LangSmith 기록" : "실행 ID";
+  const what = S.tracing ? "LangSmith 기록 ID" : "실행 ID";
   const code = el("code", { class: "run-id", title: id }, id.length > 12 ? `${id.slice(0, 8)}…` : id);
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(id);
-      say("LangSmith 기록 ID를 복사했어요");
+      say(`${what}를 복사했어요`);
     } catch {
       // 복사를 막은 브라우저: 전체 ID를 보여 주고 골라 둔다
       code.textContent = id;
@@ -714,8 +717,8 @@ function runLine(id) {
       say("ID를 골라 뒀어요. 길게 누르거나 Ctrl+C로 복사해 주세요");
     }
   };
-  return el("span", { class: "run" }, el("span", { class: "run-label" }, "LangSmith 기록"), code,
-    el("button", { type: "button", class: "copy-btn", "aria-label": `LangSmith 기록 ID ${id} 복사`, onclick: copy }, icon("copy"), "복사"));
+  return el("span", { class: "run" }, el("span", { class: "run-label" }, label), code,
+    el("button", { type: "button", class: "copy-btn", "aria-label": `${what} ${id} 복사`, onclick: copy }, icon("copy"), "복사"));
 }
 
 /** 활동 기록 한 줄 아래의 「판단 과정」 펼치기 */

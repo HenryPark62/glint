@@ -238,6 +238,7 @@ def state(db: Ledger) -> dict:
         "limit": judge.usage() if hasattr(judge, "usage") else None,
         # 처음 받아 둔 장부를 판단한 판정기. 「처음부터 다시 보기」를 누르면 None
         "seed_judge": _meta_or_none(db, "judge"),
+        "tracing": tracing(),
         "dataset": dataset_of(db),
         "datasets": {k: v[0] for k, v in DATASETS.items()},
         "replay": {
@@ -444,6 +445,12 @@ def clean_nickname(raw: str) -> str:
     if len(name) > NICKNAME_MAX:
         raise ValueError(f"부르는 이름은 {NICKNAME_MAX}자까지 쓸 수 있어요")
     return name
+
+
+def tracing() -> bool:
+    """LangSmith 추적이 켜져 있는가. 꺼져 있으면 실행 ID는 장부에만 있고 LangSmith 에는 올라가지 않는다. 키 값은 보지 않는다."""
+    on = (os.environ.get("LANGSMITH_TRACING") or os.environ.get("LANGCHAIN_TRACING_V2") or "").strip().lower() == "true"
+    return on and bool(os.environ.get("LANGSMITH_API_KEY") or os.environ.get("LANGCHAIN_API_KEY"))
 
 
 def _meta_or_none(db: Ledger, key: str) -> Optional[str]:

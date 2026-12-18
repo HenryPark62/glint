@@ -185,3 +185,20 @@ def test_first_ledger_never_calls_the_model_and_each_visitor_is_limited(tmp_path
     b = TestClient(web.app)
     t = b.get("/api/state").json()
     assert t["judge"] == "deep_agent" and t["limit"]["visitor"]["used"] == 0 and t["limit"]["used"] == 2
+
+
+def test_screen_knows_whether_langsmith_tracing_is_on(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from glint import web
+
+    monkeypatch.setattr(web, "SESSIONS", tmp_path)
+    monkeypatch.setattr(web, "_seeds", {})
+    for k in ("LANGSMITH_TRACING", "LANGCHAIN_TRACING_V2", "LANGSMITH_API_KEY", "LANGCHAIN_API_KEY"):
+        monkeypatch.delenv(k, raising=False)
+    c = TestClient(web.app)
+    assert c.get("/api/state").json()["tracing"] is False  # 꺼져 있으면 화면은 「실행 ID」라고 쓴다
+    monkeypatch.setenv("LANGSMITH_TRACING", "true")
+    assert c.get("/api/state").json()["tracing"] is False  # 키가 없으면 올라가지 않는다
+    monkeypatch.setenv("LANGSMITH_API_KEY", "lsv2_test")
+    assert c.get("/api/state").json()["tracing"] is True
