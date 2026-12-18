@@ -212,6 +212,7 @@ GLINT는 ‘반짝이는 빛’이라는 뜻. 전공과 역량이 다른 다섯 
 - **배포 주소에서 실제 Deep Agents로 확인** (12/18)
   - 시연 예제 12건 12/12 일치, 회신을 읽고 다시 판단(자격 확인 필요 → 알림), 프로필을 바꿔 8건 다시 판단, 붙여 넣은 공고 판단, ‘판단 과정’ 열기까지 17개 항목 통과, 콘솔 오류 없음
   - 모델이 판단한 공고 하나에 요청 2회, 토큰 약 1만, 10–50초. 시연 예제를 끝까지 따라가는 데 모델 요청 26회
+  - 1차 통합 점검의 화면 순서(알림 → 재게시 제외 → 자격 확인 필요와 문의 초안 → 보내지 않기 → 졸업 예정 시기 변경 → 제외 사유)를 한 흐름으로 통과, 모델 요청 14회 → [#3](https://github.com/HenryPark62/glint/issues/3)
 
 ## 서비스 파이프라인
 
@@ -289,8 +290,11 @@ py -3.11 -m venv .venv
    $env:GLINT_MODEL = "gemini:gemini-flash-latest"   # 키는 같은 창에서 $env:GOOGLE_API_KEY 로 직접 넣기
    .venv\Scripts\python -m glint --judge glint.judge.deep_agent:build seed
    ```
-- **LangSmith 추적**: 지금은 꺼져 있음. 켜려면 Render Environment에 `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT=glint`
-  - 꺼져 있으면 ‘판단 과정’의 ID는 ‘실행 ID’로 표시되고 장부에만 남음
+- **LangSmith 추적**: 12/18 밤부터 켜져 있음. Render Environment에 `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT`
+  - 켜져 있으면 ‘판단 과정’의 ID 이름이 ‘LangSmith 기록’. 그 ID로 LangSmith에서 같은 시도를 찾음
+  - 꺼져 있으면 ‘실행 ID’로 표시되고 장부에만 남음
+  - 켜져 있으면 방문자가 붙여 넣은 공고와 프로필 값도 LangSmith 기록에 남음. CV는 판정기에 보내지 않으므로 남지 않음
+  - LangSmith 기록은 팀 계정 안에서만 보임 → 설명서와 README에 넣을 기록은 공개 링크로 따로 열어야 함
 - **끄기**: `render.yaml`의 `GLINT_JUDGE` 값을 `stub`으로 바꿔 올리기
 
 ## 코드 구성
