@@ -497,6 +497,7 @@ dialog.form { padding: 32px; }
 .form textarea::placeholder { color: var(--ink-3); opacity: 1; }
 .form .row, .form fieldset { margin-top: 24px; }
 .form .hint { margin: 6px 0 0; font-size: 14px; }
+#trace-note { margin-top: 14px; } /* 공고 넣기·내 프로필 창 맨 아래 LangSmith 안내. 단추와 붙지 않게 */
 .form legend { margin-top: 0; }
 .cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; }
 .picks { display: flex; flex-wrap: wrap; gap: 8px; }

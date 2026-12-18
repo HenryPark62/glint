@@ -1128,7 +1128,9 @@ function composer() {
     file,
     el("div", { class: "row" },
       el("button", { type: "submit", class: "solid" }, "확인하기"),
-      el("button", { type: "button", class: "outline", id: "open-pdf", onclick: () => file.click() }, icon("clip"), "PDF 올리기"))));
+      el("button", { type: "button", class: "outline", id: "open-pdf", onclick: () => file.click() }, icon("clip"), "PDF 올리기")),
+    // LangSmith 추적이 켜져 있으면(S.tracing) 판정기가 읽은 공고 글이 추적 기록에 남는다
+    S.tracing && el("p", { class: "hint", id: "trace-note" }, "넣은 공고 글은 판단 기록(LangSmith)에 남아요.")));
   text.focus();
 }
 for (const b of document.querySelectorAll("[data-open=add]")) b.onclick = () => S && composer();
@@ -1271,7 +1273,9 @@ function profile(over = {}) {
     el("fieldset", {}, el("legend", {}, "갈 수 있는 지역 (고르지 않으면 제한 없음)"), picks("regions", REGIONS, p.regions)),
     el("fieldset", {}, el("legend", {}, "추천을 끈 유형"), picks("blocked", CATEGORIES, p.blocked_types)),
     el("fieldset", {}, el("legend", {}, "참여할 수 없는 기간"), periods, button("기간 추가", () => addPeriod())),
-    el("div", { class: "row" }, el("button", { type: "submit", class: "solid" }, "저장하고 추천 업데이트"))));
+    el("div", { class: "row" }, el("button", { type: "submit", class: "solid" }, "저장하고 추천 업데이트")),
+    // 판정기는 프로필을 읽어 판단하므로 추적이 켜져 있으면 프로필 값이 기록에 남는다. 부르는 이름과 CV 원문은 판정기에 보내지 않는다
+    S.tracing && el("p", { class: "hint", id: "trace-note" }, "저장한 프로필은 판단 기록(LangSmith)에 남아요. 부르는 이름과 CV 원문은 남지 않아요.")));
 }
 
 function profileResult(moved) {

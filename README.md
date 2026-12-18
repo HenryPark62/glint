@@ -293,7 +293,7 @@ py -3.11 -m venv .venv
 - **LangSmith 추적**: 12/18 밤부터 켜져 있음. Render Environment에 `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT`
   - 켜져 있으면 ‘판단 과정’의 ID 이름이 ‘LangSmith 기록’. 그 ID로 LangSmith에서 같은 시도를 찾음
   - 꺼져 있으면 ‘실행 ID’로 표시되고 장부에만 남음
-  - 켜져 있으면 방문자가 붙여 넣은 공고와 프로필 값도 LangSmith 기록에 남음. CV는 판정기에 보내지 않으므로 남지 않음
+  - 켜져 있으면 방문자가 붙여 넣은 공고와 프로필 값도 LangSmith 기록에 남음. CV는 판정기에 보내지 않으므로 남지 않음 → 공고 넣기 창과 내 프로필 창에 한 줄로 안내
   - LangSmith 기록은 팀 계정 안에서만 보임 → 설명서와 README에 넣을 기록은 공개 링크로 따로 열어야 함
 - **끄기**: `render.yaml`의 `GLINT_JUDGE` 값을 `stub`으로 바꿔 올리기
 
