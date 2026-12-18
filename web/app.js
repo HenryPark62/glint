@@ -11,6 +11,7 @@ const DECISION = { NOTIFY: "알림", HOLD: "자격 확인 필요", SILENT: "제�
 const WHY = {
   duplicate: "이미 본 공고",
   stale_repost: "정정되기 전 글",
+  deadline_conflict: "같은 공고 · 마감일만 다름",
   excluded_by_user: "내가 제외함",
   type_blocked: "추천을 끈 유형",
   ineligible: "지원 자격이 다름",
@@ -27,13 +28,24 @@ const ACTION = {
   restore: "제외를 취소했어요",
   rejudge: "다시 판단해 달라고 했어요",
   block_type: "이 유형 추천을 껐어요",
+  missed: "‘이건 알려 줬어야 해요’ · 알림으로 옮겼어요",
+  missed_undo: "알림으로 옮긴 것을 되돌렸어요",
 };
+// 「이건 알려 줬어야 해요」에서 고르는 이유. 서버(glint/pipeline.py 의 MISSED_WHY)와 같은 값이다
+const MISSED = {
+  eligible: "지원 자격이 돼요",
+  interested: "관심 있는 활동이에요",
+  schedule: "일정이나 장소가 괜찮아요",
+  other: "다른 이유가 있어요",
+};
+// Glimy 가 제외한 이유에 맞춰 먼저 골라 둘 이유. 프로필 때문에 제외한 경우에는 프로필을 고치는 길도 알려 준다
+const MISSED_DEFAULT = { ineligible: "eligible", major_mismatch: "eligible", interest_mismatch: "interested", schedule_conflict: "schedule", region_mismatch: "schedule" };
 const SOURCE = { faq: "FAQ", organizer_reply: "주최 측 회신 (시뮬레이션)" };
 const KIND = { NOTIFY: "notify", HOLD: "hold", SILENT: "silent" };
 // 판단마다 붙는 아이콘. 판단은 언제나 글자 + 아이콘 + 색으로 보여 준다
 const ICON = { NOTIFY: "bell", HOLD: "q", SILENT: "archive", FAILED: "minus" };
 const VERDICT_ICON = { NOTIFY: "checkc", HOLD: "q", SILENT: "archive", FAILED: "minus" };
-const ACTION_ICON = { approve: "send", reject: "x", exclude_once: "off", restore: "undo", rejudge: "refresh", block_type: "off" };
+const ACTION_ICON = { approve: "send", reject: "x", exclude_once: "off", restore: "undo", rejudge: "refresh", block_type: "off", missed: "bell", missed_undo: "undo" };
 // 실제 공고는 아직 Deep Agents 가 아니라 임시 키워드 규칙이 판단한다. 공고 묶음을 바꿀 때 알려 준다
 const STUB_NOTE = " 아직은 AI 대신 임시 키워드 규칙으로 판단해요.";
 // 문의 메일의 네 단계. 카드와 상세 화면에 지금 어디까지 왔는지 보여 준다
@@ -41,6 +53,9 @@ const STEPS = ["메일 초안", "승인하고 보내기", "주최 측 회신", "
 // Deep Agents 판정기는 마감 시각이 없는 당일 마감 공고의 이유를 이 말로 시작한다(glint/judge/deep_agent.py)
 const TODAY = /^\s*오늘 마감\s*[·・ㆍ]\s*마감 시간 확인 필요\s*[.:·]?\s*/;
 const TODAY_NOTE = "오늘 마감 · 마감 시간 확인 필요";
+/** 내 프로필에 적어서 답할 수 있는 질문(나이 · 거주 지역 · 소속 대학 · 졸업 예정 시기). 팀 · 선착순 · 참석 일정은 공고에서 확인한다 */
+const PROFILE_Q = /만 나이|살고 있나요|어느 대학교|졸업 예정 시기/;
+const asksProfile = (c) => Boolean(c.question) && PROFILE_Q.test(c.question);
 const READING = "공고를 읽고 있어요";
 const PEEK = { shelf: 8, feed: 5, asks: 3 }; // 처음에 보여 주는 개수. 더 있으면 「모두 보기」, 「전체 보기」로 편다
 
@@ -59,6 +74,9 @@ let shelfOpen = false;
 let feedOpen = false;
 let asksOpen = false;
 let pasted = ""; // 공고 넣기 창에 적다 만 글. 창을 닫았다 열어도 남긴다
+let cvDraft = ""; // CV 넣기 창에 적다 만 글
+const SORT_KEY = "glimy.sort";
+let byFit = (() => { try { return localStorage.getItem(SORT_KEY) === "fit"; } catch { return false; } })(); // 「나와 맞는 순」
 
 // --- 날짜와 문장 -------------------------------------------------------------------
 
@@ -90,16 +108,17 @@ function me(p) {
 function verdict(c) {
   if (c.decision === null) return "확인하지 못했어요";
   if (c.decision === "SILENT") return c.alert === "no_longer_available" ? "이제 지원할 수 없어요" : "알리지 않았어요";
+  if (c.reason_code === "user_missed") return "내가 알림으로 옮겼어요";
   if (c.decision === "NOTIFY") return c.confirmed ? "지원 자격이 확인됐어요" : "지원할 수 있어요";
   if (c.draft?.status === "sent_simulated") return "답을 기다리고 있어요";
   if (c.draft?.status === "rejected") return "자격이 아직 확인되지 않았어요";
-  return c.question ? "한 가지만 알려 주세요" : "지원 자격을 확인해 보세요";
+  return asksProfile(c) ? "한 가지만 알려 주세요" : "지원 자격을 확인해 보세요";
 }
 
 /** 티켓의 판단 줄. 자격 확인 필요는 문의가 어디까지 왔는지 아래 진행 표시가 따로 알려 주므로 승인된 이름을 그대로 쓴다 */
 function line(c) {
   if (c.decision !== "HOLD") return verdict(c);
-  return c.question && !c.draft ? "한 가지만 알려 주세요" : "지원 자격을 확인해 보세요";
+  return asksProfile(c) && !c.draft ? "한 가지만 알려 주세요" : "지원 자격을 확인해 보세요";
 }
 
 /** 이유를 「오늘 마감 · 마감 시간 확인 필요」와 나머지로 나눈다. 앞의 것은 눈에 띄는 띠로 따로 보여 준다 */
@@ -113,6 +132,8 @@ function outcome(j) {
   const title = plainTitle(j.title);
   if (j.decision === "NOTIFY") return `알림: ${title}. 지원할 수 있어요.`;
   if (j.decision === "HOLD") return `자격 확인 필요: ${title}. 지원 자격을 확인해 보세요.`;
+  if (j.reason_code === "duplicate") return `이미 받은 공고와 같은 활동이에요: ${title}. 원래 카드에 합쳤어요.`;
+  if (j.reason_code === "deadline_conflict") return `이미 받은 공고와 같은 활동인데 마감일이 다르게 적혀 있어요: ${title}. 더 이른 날짜로 안내해요.`;
   if (j.decision === "SILENT") return `알림에서 제외했어요: ${title} (${WHY[j.reason_code] || "알릴 필요가 없음"})`;
   return `확인 불가: ${title}. 근거를 확인하지 못했어요.`;
 }
@@ -214,8 +235,9 @@ function actions(c, opened = false) {
   if (c.decision === "HOLD") {
     if (c.draft?.status === "pending") return { main: ["메일 초안 보기", () => mail(c), "mail"] };
     if (sent) return { main: sent };
-    // 당일 마감은 프로필로 풀 수 없다. 원문에서 마감 시각을 확인하게 한다
-    if (c.question && !reasonOf(c)[0]) return { main: ["프로필 채우기", profile, "user"] };
+    // 프로필로 답할 수 있는 질문만 프로필을 연다. 당일 마감 · 팀 · 선착순 · 참석 일정은 공고 페이지에서 확인하게 한다
+    if (asksProfile(c) && !reasonOf(c)[0]) return { main: ["프로필 채우기", profile, "user"] };
+    if (opened && c.question && c.url) return { main: ["공고 페이지에서 확인하기", c.url] };
     return { main: !opened && ["원문과 근거", open] };
   }
   return {
@@ -224,6 +246,7 @@ function actions(c, opened = false) {
     rest: [
       ["이번 활동 제외", run({ action: "exclude" }, "이번 활동만 제외했어요. 같은 유형의 다른 공고는 계속 알려 드릴게요.")],
       c.category && ["이 유형 추천 끄기", run({ action: "block" }, `${c.category} 추천을 껐어요. 내 프로필에서 다시 켤 수 있어요.`)],
+      c.reason_code === "user_missed" && ["알림으로 옮긴 것 되돌리기", run({ action: "missed_undo" }, ({ judged }) => `되돌렸어요. ${outcome(judged.at(-1))}`), "undo"],
       opened && sent,
     ].filter(Boolean),
   };
@@ -250,9 +273,14 @@ const approveMail = (c, values) => async () => {
   if (await act({ action: "approve", draft_id: c.draft.draft_id, ...values() }, sentMail(c))) $("sheet").close();
 };
 
+// 다른 게시처가 다르게 적은 마감일은 '바뀌었다'가 아니라 아래 deadlineNotes 로 알린다
 const changed = (c) => Object.entries(c.changes)
-  .filter(([k, v]) => v.old && k !== "eligibility")
+  .filter(([k, v]) => v.old && k !== "eligibility" && !v.other_source)
   .map(([k, v]) => `${MOVED[k]} ${readable(v.old)}에서 ${readable(v.new)}로 바뀌었어요.`);
+// 장부의 경로 이름 중 화면에 그대로 쓰기 어색한 것
+const sourceName = (s) => ({ 수신함: "붙여 넣은 글" })[s] || s;
+const deadlineNotes = (c) => (c.deadline_notes || []).map((d) =>
+  `${sourceName(d.source)}에는 마감일이 ${day(d.date)}로 적혀 있어요. 게시처마다 달라서 더 이른 ${day(d.kept)}로 안내해요.`);
 
 /** 티켓 위쪽의 남은 날. 시연 시계 기준이고, 당일 마감은 D-0 대신 「오늘 마감」 표시를 붙인다 */
 function due(c) {
@@ -293,7 +321,9 @@ function card(c) {
       el("p", { class: "verdict" }, icon(VERDICT_ICON[c.decision] || VERDICT_ICON.FAILED), line(c)),
       today && el("p", { class: "changed today" }, icon("alarm"), TODAY_NOTE),
       why && el("p", { class: "why" }, first(why)),
+      fitTopics(c).length > 0 && el("p", { class: "fit" }, icon("spark"), `내 경험과 맞아요 · ${fitTopics(c).join(", ")}`),
       changed(c).map((t) => el("p", { class: "changed" }, icon("edit"), t)),
+      deadlineNotes(c).map((t) => el("p", { class: "changed" }, icon("alarm"), t)),
       reply && el("p", { class: "reply-q" }, el("b", {}, SOURCE[reply.source_type] || "주최 측 회신"), `“${reply.quote}”`),
       notes.map((n) => el("p", { class: "note" }, n)),
       step && progress(step),
@@ -305,10 +335,13 @@ function renderWall() {
   const x = wall.scrollLeft;
   // 마감 전 공고만 벽에 건다. 맨 위 건수(web.py 의 screen_counts)도 같은 기준으로 센다
   const order = (c) => daysLeft(c) ?? 9999;
-  const open = S.cards.filter((c) => order(c) >= 0).sort((a, b) => order(a) - order(b));
+  // 「나와 맞는 순」이면 CV 와 같은 주제가 많은 공고부터, 같으면 마감이 가까운 순서
+  const ahead = (a, b) => (byFit && S.cv ? fitScore(b) - fitScore(a) : 0) || order(a) - order(b);
+  const open = S.cards.filter((c) => order(c) >= 0).sort(ahead);
   const gone = S.cards.filter((c) => order(c) < 0);
   const seen = S.cards.length + S.silent.length;
 
+  renderSort();
   wall.classList.toggle("empty", !open.length);
   $("spot-count").replaceChildren(...(open.length ? [String(open.length), sr("건")] : []));
   wall.replaceChildren(...(open.length ? open.map(card) : [el("p", { class: "empty-note" }, seen
@@ -437,7 +470,17 @@ function renderSummary() {
       el("p", { class: "sub" }, "지원 가능한 기회와 자격 확인이 필요한 공고를 정리했어요."),
       el("div", { class: "sort" }, strip(n), el("div", { class: "counts" }, keys.map((k) => tag(k, `${DECISION[k]} ${n[k]}건`)))),
       rings(n, keys),
+      S.calendar_count > 0 && el("p", { class: "cal-all" },
+        control([`마감일 캘린더에 모두 넣기 · ${S.calendar_count}건`, () => saveCalendar(null), "cal"], "plain")),
     ] : [el("p", { class: "count-line" }, "아직 확인한 공고가 없어요. 아래에서 공고를 받아 보세요.")]));
+}
+
+/** 캘린더 파일(.ics)을 받는다. c 가 없으면 마감 전인 알림·자격 확인 필요 공고를 모두.
+ *  서버가 내려받기(attachment)로 보내므로 화면은 그대로 남고, 휴대폰은 캘린더 앱이 받아 준다. */
+function saveCalendar(c) {
+  location.href = c ? `/api/calendar/${encodeURIComponent(c.opp_id)}.ics` : "/api/calendar.ics";
+  say(c ? "캘린더 파일을 받았어요. 파일을 열면 마감일과 활동 기간이 캘린더에 들어가요."
+    : `캘린더 파일을 받았어요. 파일을 열면 공고 ${S.calendar_count}건의 마감일이 캘린더에 들어가요.`);
 }
 
 /** 머리말: 프로필 버튼의 이름, 메뉴의 제외된 공고 수 */
@@ -458,7 +501,8 @@ function renderShelf() {
     onclick: () => { filter = code; fresh.clear(); renderShelf(); },
   }, label, count !== undefined && el("b", {}, ` ${count}`));
   const reasons = Object.entries(counts).sort((a, b) => b[1] - a[1]);
-  const why = (s) => (s.reason_code === "duplicate" ? `${s.source}에 올라온 같은 공고` : WHY[s.reason_code] || "알릴 필요가 없음");
+  const why = (s) => (s.reason_code === "duplicate" ? `${sourceName(s.source)}에 올라온 같은 공고`
+    : s.reason_code === "deadline_conflict" ? `${sourceName(s.source)}에 올라온 같은 공고 · 마감일만 다름` : WHY[s.reason_code] || "알릴 필요가 없음");
   const rows = S.silent.filter((s) => !filter || s.reason_code === filter);
   const more = rows.length > PEEK.shelf;
   const shown = shelfOpen || !more ? rows : rows.slice(0, PEEK.shelf);
@@ -489,8 +533,10 @@ function renderShelf() {
 function did(f) {
   if (f.code === "SILENT") return f.alert === "no_longer_available" ? "이제 지원할 수 없어요" : WHY[f.reason_code] || "알릴 필요가 없음";
   if (f.code === "FAILED") return "근거를 확인하지 못했어요";
+  if (f.alert === "changed" && f.changes.deadline?.other_source) return `${f.changes.deadline.other_source}에 더 이른 마감일이 적혀 있어서 다시 알려 드려요`;
   if (f.alert === "changed") return `${Object.keys(f.changes).filter((k) => MOVED[k]).map((k) => MOVED[k]).join(", ")} 바뀌어서 다시 알려 드려요`;
   if (f.code === "HOLD") return "지원 자격을 확인해야 해요";
+  if (f.reason_code === "user_missed") return "알려 주신 대로 알림에 두었어요";
   return f.alert === "confirmed" ? "지원 자격이 확인됐어요" : "지원할 수 있어요";
 }
 
@@ -499,7 +545,7 @@ function grouped(feed) {
   const out = [];
   for (const f of feed) {
     const last = out.at(-1);
-    if (f.trigger === "user_action" && f.reason_code === "excluded_by_user") continue; // 바로 위에 '제외함'이 있다
+    if (f.trigger === "user_action" && ["excluded_by_user", "user_missed"].includes(f.reason_code)) continue; // 바로 위에 사용자가 한 일이 있다
     if (f.trigger !== "profile_change") out.push(f);
     else if (last?.event_id === f.event_id) last.all.push(f);
     else out.push({ ...f, kind: "recheck", all: [f] });
@@ -707,8 +753,13 @@ const block = (title, ...body) => el("section", {}, el("h3", {}, title), body);
 function historyOf(c) {
   const line = (t) => {
     if (t.kind === "judgment") return `${DECISION[t.code]}: ${readable(t.text)}`;
+    if (t.kind === "action" && t.code === "missed") {
+      const why = [MISSED[t.detail.why], t.detail.note && `“${t.detail.note}”`].filter(Boolean).join(" · ");
+      return why ? `${ACTION.missed} (${why})` : ACTION.missed;
+    }
     if (t.kind === "action") return ACTION[t.code] || t.code;
-    if (t.kind === "repost") return `${t.text}에서 같은 공고가 다시 와서 알리지 않았어요`;
+    if (t.kind === "repost" && t.code === "deadline_conflict") return `${sourceName(t.text)}에서 같은 공고가 왔는데 마감일이 달라서, 더 이른 날짜로 안내해요`;
+    if (t.kind === "repost") return `${sourceName(t.text)}에서 같은 공고가 다시 와서 알리지 않았어요`;
     if (Number(t.code) === 1) return `${t.text}에서 공고가 왔어요`;
     return `${t.text}에서 바뀐 내용이 왔어요 (${Object.keys(t.detail).map((k) => FIELD[k]).join(", ")})`;
   };
@@ -722,17 +773,18 @@ function historyOf(c) {
  *  silent 는 침묵 기록에서 열었을 때의 기록이다. 중복 글이면 원래 공고의 현재 판단과 다를 수 있다. */
 function detail(c, silent = null) {
   const p = look(c);
-  const repeated = silent && ["duplicate", "stale_repost"].includes(silent.reason_code);
+  const repeated = silent && ["duplicate", "stale_repost", "deadline_conflict"].includes(silent.reason_code);
   const marked = !repeated && c.original.some((s) => s.used);
   const replies = silent ? [] : c.evidence.filter((x) => x.source_type !== "notice" && x.quote);
   const facts = [
     ["주최", c.host],
-    ["마감", c.deadline ? `${day(c.deadline)}(${weekday(c.deadline)}), ${left(c)}` : "공고에서 찾지 못함"],
+    ["마감", c.deadline ? `${day(c.deadline)}(${weekday(c.deadline)}), ${left(c)}${c.deadline_notes?.length ? " · 게시처마다 다름" : ""}` : "공고에서 찾지 못함"],
     ["활동", c.activity_period && period(c.activity_period)],
     ["장소", c.location],
-    ["받은 곳", [...new Set(c.sources)].join(", ")],
+    ["받은 곳", [...new Set(c.sources.map(sourceName))].join(", ")],
   ].filter(([, v]) => v);
-  const hint = repeated ? `${silent.source}에 올라온 글과 같은 활동이라 다시 알리지 않았어요.`
+  const hint = repeated ? `${sourceName(silent.source)}에 올라온 글과 같은 활동이라 다시 알리지 않았어요.`
+    : !silent && c.reason_code === "user_missed" ? "내가 알림으로 옮긴 공고예요. 지원하기 전에 원문의 지원 자격을 직접 확인해 주세요."
     : marked ? "형광펜을 친 문장을 보고 판단했어요."
     : "원문의 특정 문장이 아니라 내 프로필 설정에 따라 판단했어요.";
   const { main, rest } = silent ? {} : actions(c, true);
@@ -750,17 +802,25 @@ function detail(c, silent = null) {
       el("p", { class: "label" }, tag(silent ? "SILENT" : c.decision), silent ? WHY[silent.reason_code] || "알릴 필요가 없음" : verdict(c)),
       el("h2", { id: "sheet-title" }, plainTitle(silent ? silent.title : c.title)),
       el("p", { class: "lead" }, readable(silent ? silent.reason : c.reason)),
-      silent ? [] : changed(c).map((t) => el("p", {}, t)),
+      silent ? [] : [...changed(c), ...deadlineNotes(c)].map((t) => el("p", {}, t)),
       st && progress(st, true),
       el("dl", {}, facts.map(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])),
       el("div", { class: "row" },
         silent?.can_restore && button("제외 취소하고 다시 판단", restore, "solid"),
-        main && control(main, "solid")),
+        silent?.can_missed && control(["이건 알려 줬어야 해요", () => missedSheet(c, silent), "bell"], "outline"),
+        main && control(main, "solid"),
+        !silent && control(["지원서 뼈대", () => outlineSheet(c), "edit"], "outline"),
+        !silent && c.calendar && control(["캘린더에 넣기", () => saveCalendar(c), "cal"], "outline")),
       rest && el("div", { class: "row more" }, rest.map((x) => control(x, "plain")))),
     el("div", { class: "paper" },
+      !silent && c.missed && block("내가 남긴 의견", el("p", {}, [MISSED[c.missed.why], c.missed.note && `“${c.missed.note}”`].filter(Boolean).join(" · "))),
       !silent && c.checklist.length > 0 && block("준비 목록", el("ul", { class: "todo" }, c.checklist.map((i) =>
         el("li", {}, el("b", {}, readable(i.label)), el("span", {}, i.quote))))),
       replies.length > 0 && block(SOURCE[replies[0].source_type], replies.map((x) => el("p", { class: "original" }, el("mark", {}, x.quote)))),
+      !silent && c.fit?.length > 0 && block("내 경험과 맞는 점", el("ul", { class: "todo fit-list" }, c.fit.map((f) => el("li", {},
+        el("b", {}, f.kind === "topic" ? `같은 주제 · ${f.label}` : `해 본 활동 · ${f.label}`),
+        el("span", {}, `공고: ${f.notice}`),
+        el("span", {}, `내 CV: ${f.cv}`))))),
       block(c.version > 1 ? "정정된 공고 원문" : "공고 원문",
         el("p", { class: "hint" }, hint),
         el("p", { class: "original" }, c.original.map((s) => (marked && s.used ? el("mark", {}, s.text) : s.text)))),
@@ -768,6 +828,37 @@ function detail(c, silent = null) {
       historyOf(c)));
   d.classList.add(kind(silent ? "SILENT" : c.decision));
   d.style.setProperty("--font", `"${p.font}"`);
+}
+
+/** 「이건 알려 줬어야 해요」. 알리지 않은 공고를 사용자가 알림으로 옮긴다. 고른 이유와 적은 말은 처리 이력에 남고,
+ *  판정기(모델)는 부르지 않는다. 옮긴 카드의 상세에서 되돌릴 수 있다. */
+function missedSheet(c, s) {
+  const pick = MISSED_DEFAULT[s.reason_code] || "other";
+  const note = el("textarea", { id: "missed-note", rows: "3", maxlength: "200", placeholder: "예: 학교 공지에는 우리 과도 지원할 수 있다고 나와 있어요" });
+  const byProfile = s.reason_code in MISSED_DEFAULT;
+  const onsubmit = async (e) => {
+    e.preventDefault();
+    const why = e.target.querySelector("input[name=missed-why]:checked")?.value;
+    if (!why) return say("어떤 점이 달랐는지 골라 주세요.", true);
+    const title = plainTitle(s.title);
+    if (await act({ action: "missed", opp_id: c.opp_id, why, note: note.value.trim() || null },
+      `알림으로 옮겼어요: ${title}. 마음이 바뀌면 카드 상세에서 되돌릴 수 있어요.`)) $("sheet").close();
+  };
+  sheet("form missed", el("form", { class: "composer", onsubmit },
+    el("h2", { id: "sheet-title" }, "이건 알려 줬어야 해요"),
+    el("p", {}, `「${plainTitle(s.title)}」을 알림으로 옮길게요. Glimy가 알리지 않은 이유: ${readable(s.reason)}`),
+    el("fieldset", {}, el("legend", {}, "어떤 점이 달랐나요?"),
+      el("div", { class: "picks" }, Object.entries(MISSED).map(([v, label]) =>
+        el("label", {}, el("input", { type: "radio", name: "missed-why", value: v, checked: v === pick }), el("span", {}, label))))),
+    el("label", { for: "missed-note" }, "더 알려 줄 것 (선택)"),
+    note,
+    byProfile && el("div", { class: "missed-profile" },
+      el("p", { class: "hint" }, "내 조건이 바뀐 거라면 ‘내 프로필’에서 고쳐 주세요. 비슷한 공고도 새 조건으로 다시 판단해요."),
+      control(["내 프로필 열기", profile, "user"], "plain")),
+    el("p", { class: "hint" }, "알림으로 옮길 때는 AI를 다시 부르지 않아요. 고른 이유는 처리 이력에 남아요."),
+    el("div", { class: "row" },
+      el("button", { type: "submit", class: "solid" }, icon("bell"), "알림으로 옮기기"),
+      button("취소", () => $("sheet").close(), "plain"))));
 }
 
 async function silentDetail(s) {
@@ -808,7 +899,8 @@ function applyGuide(c) {
     todo.length > 0 && list("준비 목록", todo.map((i) => el("li", {}, el("b", {}, readable(i.label)), el("span", {}, i.quote)))),
     el("div", { class: "row" },
       real && button(`${S.datasets[real]}로 보기`, swap, "solid"),
-      button(demo ? "공고로 돌아가기" : "원문 보기", back, real ? "plain" : "solid")));
+      button(demo ? "공고로 돌아가기" : "원문 보기", back, real ? "plain" : "solid"),
+      control(["지원서 뼈대", () => outlineSheet(c), "edit"], "plain")));
 }
 
 // --- 메일 초안 --------------------------------------------------------------------
@@ -932,8 +1024,10 @@ function graduationMonths(current) {
   return [null, ...new Set([...(current ? [current] : []), ...months])].sort();
 }
 
-function profile() {
-  const p = S.profile;
+/** 내 프로필 창. over 는 CV 에서 고른 값이다. 창에 넣어 두기만 하고, 「저장하고 추천 업데이트」를 눌러야 저장한다 */
+function profile(over = {}) {
+  if (over instanceof Event) over = {}; // 버튼에 바로 걸었을 때 넘어오는 클릭 이벤트
+  const p = { ...S.profile, ...over };
   const degree = select(["학부", "석사", "박사", "석박통합"], p.degree);
   const status = select(["재학", "휴학", "졸업", "수료"], p.status);
   const grad = select(graduationMonths(p.expected_graduation), p.expected_graduation, month);
@@ -998,6 +1092,8 @@ function profile() {
   sheet("form", el("form", { onsubmit },
     el("h2", { id: "sheet-title" }, "내 프로필"),
     el("p", {}, "한 번만 적어 두면 돼요. 바꾸면 마감 전 공고를 새 조건으로 다시 판단해요."),
+    Object.keys(over).length > 0 && el("p", { class: "hint cv-filled" }, icon("doc"), "CV에서 고른 항목을 넣어 뒀어요. 확인하고 아래 ‘저장하고 추천 업데이트’를 눌러야 저장돼요."),
+    cvRow(),
     field("pf-nickname", "부르는 이름", nickname),
     el("p", { class: "hint", id: "pf-nickname-hint" }, "첫 화면 인사에만 써요. 지원 자격 판단에는 쓰지 않아요."),
     el("div", { class: "cols" },
@@ -1024,6 +1120,198 @@ function profileResult(moved) {
       el("b", {}, plainTitle(j.title)),
       el("span", {}, tag(j.before), "→", tag(j.decision))))),
     el("div", { class: "row" }, button("벽으로 돌아가기", () => $("sheet").close(), "solid")));
+}
+
+// --- CV: 프로필 채우기, 나와 맞는 공고, 지원서 뼈대 -----------------------------------------------
+// 모두 서버의 규칙(glint/cv.py)으로 하고 모델은 부르지 않는다. CV 는 지원 자격 판단(판정기)에 보내지 않는다.
+
+const CV_CLEARED = "넣어 둔 CV를 지웠어요. 프로필에 넣은 값은 그대로예요.";
+const fitTopics = (c) => (c.fit || []).filter((f) => f.kind === "topic").map((f) => f.label);
+const fitScore = (c) => (c.fit || []).reduce((n, f) => n + (f.kind === "topic" ? 2 : 1), 0);
+
+/** 티켓 줄 머리의 순서 고르기. CV 가 없으면 CV 넣기 버튼을 둔다 */
+function renderSort() {
+  const box = $("sort");
+  if (!S.cv) {
+    box.removeAttribute("role");
+    box.replaceChildren(control(["CV로 나와 맞는 공고 보기", () => cvSheet(), "doc"], "outline"));
+    return;
+  }
+  box.setAttribute("role", "group");
+  box.setAttribute("aria-label", "공고 순서");
+  const pick = (on, label) => el("button", {
+    type: "button", "aria-pressed": String(byFit === on),
+    onclick: () => {
+      if (byFit === on) return;
+      byFit = on;
+      try { localStorage.setItem(SORT_KEY, on ? "fit" : "due"); } catch { /* 저장소를 막은 브라우저에서는 이번에만 */ }
+      renderWall();
+      $("wall").scrollLeft = 0;
+      say(on ? "내 경험과 같은 주제가 많은 공고부터 보여 드려요." : "마감이 가까운 공고부터 보여 드려요.");
+    },
+  }, label);
+  box.replaceChildren(pick(false, "마감 순"), pick(true, "나와 맞는 순"));
+}
+
+/** 내 프로필 창 안의 CV 줄 */
+function cvRow() {
+  const row = el("div", { class: "cv-row" });
+  const fill = () => row.replaceChildren(...(S.cv
+    ? [el("span", {}, icon("doc"), `CV 넣어 둠 · 경험 ${S.cv.experiences}줄`),
+      button("다시 넣기", () => cvSheet()),
+      button("CV 지우기", async () => { if (await act({ action: "cv_clear" }, CV_CLEARED)) fill(); })]
+    : [el("span", {}, "CV를 넣으면 학력과 관심 주제를 채워 드려요."), control(["CV로 채우기", () => cvSheet(), "doc"], "outline")]));
+  fill();
+  return row;
+}
+
+/** CV 넣기 창. after 는 다 읽은 뒤 「나중에 하기」로 돌아갈 곳(예: 지원서 뼈대) */
+function cvSheet(after = null) {
+  const text = el("textarea", {
+    id: "cv-text", rows: "10", maxlength: "30000", required: true,
+    placeholder: "CV(이력서) 내용을 그대로 붙여 넣어 주세요. 학력, 경험, 수상, 기술을 읽어요",
+    oninput: () => { cvDraft = text.value; },
+  });
+  text.value = cvDraft;
+  const read = (out) => {
+    if (!out) return;
+    cvDraft = "";
+    cvResult(out.found, after);
+  };
+  const file = el("input", {
+    type: "file", id: "cv-pdf", accept: "application/pdf,.pdf", hidden: true,
+    onchange: async () => {
+      const f = file.files[0];
+      file.value = "";
+      if (!f) return;
+      if (!/\.pdf$/i.test(f.name) && f.type !== "application/pdf") return say("PDF 파일만 올릴 수 있어요.", true);
+      if (f.size > MAX_PDF) return say("PDF는 10MB까지 올릴 수 있어요.", true);
+      read(await act(f, "CV를 읽었어요. 프로필에 넣을 항목을 골라 주세요.", "/api/cv/pdf"));
+    },
+  });
+  const sample = async () => {
+    try {
+      const r = await fetch("/static/cv-sample.txt");
+      if (!r.ok) throw new Error();
+      text.value = cvDraft = await r.text();
+      text.focus();
+      say("예시 CV를 넣었어요. 지어낸 사람의 CV예요. ‘CV 읽기’를 눌러 보세요.");
+    } catch {
+      say("예시 CV를 불러오지 못했어요. 잠시 뒤 다시 눌러 주세요.", true);
+    }
+  };
+  const onsubmit = async (e) => {
+    e.preventDefault();
+    if (!S || !text.value.trim()) return;
+    read(await act({ text: text.value }, "CV를 읽었어요. 프로필에 넣을 항목을 골라 주세요.", "/api/cv"));
+  };
+  sheet("form cv", el("form", { onsubmit, class: "composer" },
+    el("h2", { id: "sheet-title" }, "CV 넣기"),
+    el("p", {}, "학력과 경험을 읽어 내 프로필 칸을 채우고, 공고마다 내 경험과 맞는 점을 보여 드려요. 지원서 뼈대에도 써요."),
+    el("p", { class: "privacy" }, "전화번호, 이메일, 주소, 생년월일, 이름 줄은 저장하지 않아요. 주소에서는 시·도만, 생년월일에서는 만 나이만 읽어요. CV는 지원 자격 판단에 보내지 않고, AI 모델도 부르지 않아요."),
+    el("label", { for: "cv-text" }, "CV 내용"),
+    text,
+    file,
+    el("div", { class: "row" },
+      el("button", { type: "submit", class: "solid" }, "CV 읽기"),
+      el("button", { type: "button", class: "outline", onclick: () => file.click() }, icon("clip"), "PDF 올리기"),
+      button("예시 CV 넣어 보기", sample),
+      S.cv && button("넣어 둔 CV 지우기", async () => { if (await act({ action: "cv_clear" }, CV_CLEARED)) cvSheet(after); }))));
+  text.focus();
+}
+
+const CV_FIELDS = [
+  ["degree", "학위 과정"], ["status", "학적 상태"], ["expected_graduation", "졸업 예정 시기"], ["major", "전공"],
+  ["school", "소속 대학"], ["age", "만 나이"], ["residence", "거주 지역"],
+];
+
+/** CV 에서 찾은 값을 보여 주고, 프로필에 넣을 것을 고르게 한다. 지금 프로필과 다른 값만 미리 골라 둔다 */
+function cvResult(found, after) {
+  const p = S.profile, sg = found.suggest;
+  const show = (k, v) => (k === "expected_graduation" ? month(v) : k === "age" ? `만 ${v}세` : String(v));
+  // 근거 줄은 처음 나올 때만 보여 준다. 학력 한 줄에서 학위·학적·전공을 함께 읽는 일이 많다
+  const shown = new Set();
+  const from = (s) => {
+    const key = s.line ?? "personal";
+    if (shown.has(key)) return null;
+    shown.add(key);
+    return el("small", { class: "src" }, s.line == null ? "생년월일·주소 줄에서 읽었어요. 그 줄은 저장하지 않았어요." : `CV: ${found.lines[s.line]}`);
+  };
+  const rows = CV_FIELDS.filter(([k]) => sg[k]).map(([k, label]) => {
+    const same = p[k] === sg[k].value;
+    return el("label", { class: "pick-row" },
+      el("input", { type: "checkbox", name: "cv-pick", value: k, checked: !same }),
+      el("span", {},
+        el("b", {}, `${label}: ${show(k, sg[k].value)}`, same ? el("small", {}, " · 지금과 같아요") : null),
+        from(sg[k])));
+  });
+  const fresh = (k, have) => (sg[k] || []).map((x) => x.value).filter((v) => !(have || []).includes(v));
+  const kinds = fresh("interests", p.interests), topics = fresh("topics", p.topics);
+  const put = (e) => {
+    const box = e.target.closest("dialog");
+    const checked = (name) => [...box.querySelectorAll(`[name=${name}]:checked`)].map((i) => i.value);
+    const over = Object.fromEntries(checked("cv-pick").map((k) => [k, sg[k].value]));
+    const addK = checked("cv-interests"), addT = checked("cv-topics");
+    if (addK.length) over.interests = [...new Set([...p.interests, ...addK])];
+    if (addT.length) over.topics = [...new Set([...(p.topics || []), ...addT])].slice(0, 10);
+    if (!Object.keys(over).length) return say("고른 항목이 없어요. 넣을 항목을 골라 주세요.", true);
+    profile(over);
+  };
+  const any = rows.length || kinds.length || topics.length;
+  sheet("form",
+    el("h2", { id: "sheet-title" }, "CV에서 찾은 것"),
+    el("p", {}, `경험 ${found.experiences}줄을 읽었어요.`,
+      found.hidden ? ` 개인 정보가 있는 ${found.hidden}줄은 지우고 저장했어요.` : "",
+      " 공고 카드에 내 경험과 맞는 점이 표시돼요."),
+    !any && el("p", { class: "hint" }, "프로필에 넣을 항목은 찾지 못했어요."),
+    rows.length > 0 && el("fieldset", {}, el("legend", {}, "프로필에 넣을 항목"), rows),
+    kinds.length > 0 && el("fieldset", {}, el("legend", {}, "관심 활동 유형에 더하기"), picks("cv-interests", kinds, kinds)),
+    topics.length > 0 && el("fieldset", {}, el("legend", {}, "관심 주제에 더하기"), picks("cv-topics", topics, topics)),
+    el("div", { class: "row" },
+      any && button("고른 항목 프로필에 넣기", put, "solid"),
+      button(after ? "나중에 하기" : any ? "나중에 하기" : "공고 보기", () => (after ? after() : $("sheet").close()), any ? "plain" : "solid")));
+}
+
+/** 지원서 뼈대. 문단마다 무엇을 쓸지 안내하고, 공고 줄과 CV 줄을 쓸 거리로 붙인다. 문장은 쓰지 않는다 */
+async function outlineSheet(c) {
+  let o;
+  try {
+    o = await request(`/api/outline/${encodeURIComponent(c.opp_id)}`);
+  } catch (e) {
+    return say(e instanceof TypeError ? "서버에 연결하지 못했어요. 잠시 뒤 다시 눌러 주세요." : e.message, true);
+  }
+  const item = (who, text) => el("li", {}, el("b", {}, who), el("span", {}, text));
+  const copy = async (e) => {
+    try {
+      await navigator.clipboard.writeText(o.text);
+      say("지원서 뼈대를 복사했어요. 문서에 붙여 넣고 ‘여기에 적기’를 채워 보세요.");
+    } catch {
+      // 복사를 막은 브라우저에서는 글을 펼쳐 골라 둔다
+      const box = e.target.closest("dialog");
+      let raw = box.querySelector(".outline-raw");
+      if (!raw) {
+        raw = el("textarea", { class: "outline-raw", rows: "10", readonly: true, "aria-label": "지원서 뼈대 글" });
+        raw.value = o.text;
+        box.querySelector(".outline-actions").before(raw);
+      }
+      raw.focus();
+      raw.select();
+      say("뼈대를 골라 뒀어요. 길게 누르거나 Ctrl+C로 복사해 주세요.");
+    }
+  };
+  sheet("form skeleton",
+    el("h2", { id: "sheet-title" }, "지원서 뼈대"),
+    el("p", {}, `${plainTitle(o.title)} 지원서에 무엇을 쓸지 정리했어요. Glimy는 공고와 내 CV에서 쓸 거리만 짝지어 드리고, 문장은 직접 써요.`),
+    !o.has_cv && el("p", { class: "cv-row" }, el("span", {}, "CV를 넣으면 내 경험도 함께 짝지어 드려요."), control(["CV 넣기", () => cvSheet(() => outlineSheet(c)), "doc"], "outline")),
+    o.close && el("p", { class: "hint" }, "이 공고와 바로 맞는 경험은 찾지 못했어요. CV 앞쪽의 경험을 가져왔으니 가장 가까운 것을 골라 보세요."),
+    o.asks.length > 0 && el("fieldset", {}, el("legend", {}, "공고가 요구하는 것"), el("ul", { class: "todo" }, o.asks.map((x) => el("li", {}, x)))),
+    el("ol", { class: "outline-list" }, o.sections.map((s) => el("li", {},
+      el("h3", {}, s.head),
+      el("p", { class: "hint" }, s.guide),
+      s.notice.length + s.cv.length > 0 && el("ul", { class: "todo" }, s.notice.map((x) => item("공고", x)), s.cv.map((x) => item("내 경험", x)))))),
+    el("div", { class: "row outline-actions" },
+      control(["뼈대 복사", copy, "copy"], "solid"),
+      button("공고로 돌아가기", () => detail(c))));
 }
 
 // --- 메뉴와 휴대폰 아래 탭 ------------------------------------------------------------

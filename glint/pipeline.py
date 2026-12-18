@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+import re
 import time
 from datetime import date
 from typing import Any, Optional
 
-from .dedup import activity_key, detect_changes, match_activity
+from .dedup import activity_key, announces_change, detect_changes, match_activity
 from .judge import Judge, JudgeRun
 from .ledger import Ledger, LedgerReader, now_real
-from .normalize import MAX_RAW_CHARS, clean_text, extract_deadline, extract_location, extract_period, make_spans
+from .normalize import MAX_RAW_CHARS, clean_text, extract_deadline, extract_host, extract_location, extract_period, make_spans
 from .schema import (
     ARRIVAL_TYPES,
     Decision,
@@ -21,6 +22,9 @@ from .schema import (
     NoticePayload,
     Profile,
     ReplyPayload,
+    ChecklistItem,
+    Evidence,
+    NextAction,
     Span,
 )
 from .verify import verify
@@ -31,9 +35,29 @@ REMIND_DAYS = 3
 # 사용자가 다시 알아야 하는 변경. 자격 변경은 판단이 바뀔 때만 알린다.
 _ALERT_CHANGES = {"deadline", "activity_period", "location"}
 
+# 「이건 알려 줬어야 해요」에서 고르는 이유. 화면(web/app.js 의 MISSED)과 같은 값이다
+MISSED_WHY = {
+    "eligible": "지원 자격이 돼요",
+    "interested": "관심 있는 활동이에요",
+    "schedule": "일정이나 장소가 괜찮아요",
+    "other": "다른 이유가 있어요",
+}
+MISSED_NOTE_MAX = 200
+# 「이건 알려 줬어야 해요」를 받지 않는 제외 사유. 같은 활동의 다른 글(원래 카드가 따로 있음), 마감된 공고,
+# 사용자가 직접 제외했거나 끈 유형(되돌리는 단추가 따로 있음)
+NOT_MISSABLE = {"duplicate", "stale_repost", "deadline_conflict", "excluded_by_user", "type_blocked", "closed", "user_missed"}
+# 마감이 적힌 줄. 「접수 시작」 같은 줄보다 「마감」이 들어간 줄을 먼저 고른다
+_DEADLINE_LINES = (re.compile(r"마감|기한"), re.compile(r"까지|접수\s*기간|모집\s*기간|신청\s*기간"))
+_ELIGIBILITY_LINE = re.compile(r"자격|대상|지원\s*가능|참가\s*가능|참여\s*가능")
+
 
 class NotReady(Exception):
     """아직 처리할 수 없는 이벤트. 문의를 보내지 않았는데 회신이 올 수는 없다."""
+
+
+def _md(iso: str) -> str:
+    """'2027-01-30' → '1월 30일'. 화면 문구와 같은 형식."""
+    return f"{int(iso[5:7])}월 {int(iso[8:10])}일"
 
 
 class Pipeline:
@@ -82,6 +106,18 @@ class Pipeline:
         opp_id, match, version = arrival["opp_id"], arrival["match"], arrival["version"]
         if match == "duplicate":
             reason = f"이미 받은 공고와 같은 활동이고 바뀐 내용이 없어요 (경로: {arrival['source']})."
+            n = self.db.notice(opp_id)
+            if activity_key(arrival["title"], n.host).name != activity_key(n.title, n.host).name:
+                reason = (
+                    f"제목은 「{arrival['title']}」로 달랐지만 주최와 마감일이 같은 활동이에요. "
+                    f"바뀐 내용이 없어 다시 알리지 않았어요 (경로: {arrival['source']})."
+                )
+        elif match == "deadline_conflict":
+            d = arrival["note"]["deadline"]
+            reason = (
+                f"같은 활동인데 {arrival['source']}에는 마감일이 {_md(d['date'])}로 적혀 있어요. "
+                f"게시처마다 달라서 더 이른 {_md(d['kept'])}로 안내해요."
+            )
         elif match == "stale_repost":
             reason = f"정정되기 전 내용이 다시 올라온 글이에요 (경로: {arrival['source']})."
         else:
@@ -107,7 +143,7 @@ class Pipeline:
             opp_id="",
             version=1,
             title=p.title,
-            host=p.host,
+            host=p.host or extract_host(spans),
             category=p.category,
             source=p.source,
             url=p.url,
@@ -127,6 +163,7 @@ class Pipeline:
                 candidates.add(old.opp_id)
 
         changes: dict = {}
+        note: dict = {}
         if same is None:
             new.opp_id = f"OPP-{self.db.one('SELECT COUNT(*) AS n FROM notices')['n'] + 1:03d}"
             match = "new"
@@ -142,7 +179,19 @@ class Pipeline:
             ):
                 match = "stale_repost"
             else:
-                match, new.version = "changed", cur.version + 1
+                if "deadline" in changes and new.source != cur.source and not announces_change(p.title, spans):
+                    # 다른 게시처가 마감일을 다르게 적었고, 바꿨다는 말도 없다. 어느 쪽이 맞는지 모르니
+                    # 정정으로 보지 않고 더 이른 날짜로 안내한다(늦은 날짜를 믿었다가 놓치는 쪽이 더 나쁘다).
+                    kept = min(new.deadline, cur.deadline)
+                    note = {"deadline": {"source": new.source, "date": new.deadline.isoformat(), "kept": kept.isoformat()}}
+                    if new.deadline > cur.deadline:
+                        del changes["deadline"]
+                        new.deadline = cur.deadline
+                    else:
+                        changes["deadline"]["other_source"] = new.source
+                match = "changed" if changes else "deadline_conflict"
+            if match == "changed":
+                new.version = cur.version + 1
                 # 새 글에 빠진 항목은 직전 버전 값을 잇는다.
                 for f in ("host", "category", "url", "deadline", "activity_period", "location"):
                     if getattr(new, f) is None:
@@ -161,6 +210,7 @@ class Pipeline:
             version=new.version,
             match=match,
             candidates=sorted(candidates),
+            note=note,
             title=p.title,
             source=p.source,
             url=p.url,
@@ -248,6 +298,16 @@ class Pipeline:
             why = f"'{notice.category}' 유형 추천을 껐어요."
             self._finalize_silent(event, opp_id, "type_blocked", why, changes=changes)
             return f"{opp_id} SILENT · type_blocked"
+        choice = self.db.user_choice(opp_id)
+        if choice == "missed":  # 사용자가 「이건 알려 줬어야 해요」라고 한 공고. 모델을 부르지 않고 알림으로 둔다
+            self._finalize_missed(event, opp_id, changes)
+            return f"{opp_id} NOTIFY · user_missed"
+        if choice == "missed_undo" and event.type is EventType.USER_ACTION and event.payload.get("action") == "missed_undo":
+            # 되돌리면 옮기기 전 판단으로 돌아간다. 그 뒤로 공고와 프로필이 그대로면 모델을 다시 부르지 않는다
+            old = self.db.judgment_before_missed(opp_id)
+            if old and old["status"] == "ok" and old["version"] == notice.version and old["profile_version"] == pv:
+                self._repeat(event, old, changes)
+                return f"{opp_id} {old['decision']} · {old['reason_code']} (되돌림)"
 
         ctx = JudgeContext(
             opp_id=opp_id,
@@ -388,6 +448,61 @@ class Pipeline:
                         at=self.db.clock,
                     )
 
+    def _finalize_missed(self, event: Event, opp_id: str, changes: dict) -> None:
+        """「이건 알려 줬어야 해요」로 옮긴 공고를 알림으로 기록한다. 판정기를 부르지 않는다."""
+        n = self.db.notice(opp_id)
+        was = self.db.judgment_before_missed(opp_id)
+        spans = self.db.spans("notice", opp_id, n.version)
+
+        def item(label: str, s: Span, role: str) -> ChecklistItem:
+            ev = Evidence(source_type="notice", source_id=opp_id, version=n.version, span_id=s.span_id, role=role, quote=s.text)
+            return ChecklistItem(label=label, evidence=ev)
+
+        items = []
+        due = next((s for rx in _DEADLINE_LINES for s in spans if rx.search(s.text)), None)
+        if n.deadline and due:
+            items.append(item(f"{n.deadline} 마감 전에 신청하기", due, "deadline"))
+        # Glimy 는 알리지 않기로 했던 공고다. 지원하기 전에 자격 문장을 직접 읽어 보게 한다
+        elig = next((s for s in spans if _ELIGIBILITY_LINE.search(s.text) and s.text != n.title), None)
+        if elig:
+            items.append(item("지원 자격 직접 확인하기", elig, "eligibility"))
+        reason = "알려 주신 대로 알림으로 옮겼어요."
+        if was and was["decision"] == "SILENT" and was["reason"]:
+            reason += f" Glimy는 처음에 「{was['reason'].rstrip('.')}」라고 보고 알리지 않았어요."
+        with self.db.tx():
+            self._insert_judgment(
+                event,
+                opp_id,
+                status="ok",
+                decision=Decision.NOTIFY.value,
+                reason_code="user_missed",
+                reason=reason,
+                evidence=[],
+                next_action=NextAction(type="checklist", checklist=items).model_dump(mode="json"),
+                verified=1,
+                decided_by="user",
+                changes=changes,
+            )
+            self._supersede_drafts(opp_id)
+
+    def _repeat(self, event: Event, old: dict, changes: dict) -> None:
+        """이전 판단을 그대로 다시 적는다. 판정기를 부르지 않는다."""
+        with self.db.tx():
+            self._insert_judgment(
+                event,
+                old["opp_id"],
+                status=old["status"],
+                decision=old["decision"],
+                reason_code=old["reason_code"],
+                reason=old["reason"],
+                evidence=old["evidence"],
+                next_action=old["next_action"],
+                verified=old["verified"],
+                decided_by=old["decided_by"],
+                changes=changes,
+            )
+            self._supersede_drafts(old["opp_id"])
+
     def _supersede_drafts(self, opp_id: str) -> None:
         self.db.conn.execute("UPDATE drafts SET status='superseded' WHERE opp_id=? AND status='pending'", (opp_id,))
 
@@ -462,6 +577,38 @@ class Pipeline:
     def rejudge(self, opp_id: str) -> str:
         """확인 불가로 남은 공고를 다시 판정한다."""
         return self._act_on_notice("rejudge", opp_id)
+
+    def can_mark_missed(self, opp_id: str) -> bool:
+        """「이건 알려 줬어야 해요」를 받을 수 있는 공고인가. 지금 알리지 않는 공고이고, 마감 전이며,
+        사용자가 직접 바꿀 수 있는 다른 단추(제외 취소, 유형 추천 켜기)가 없는 사유일 때."""
+        j = self.db.current_judgment(opp_id)
+        n = self.db.notice(opp_id)
+        return (
+            j is not None and n is not None and j["decision"] == Decision.SILENT.value
+            and j["reason_code"] not in NOT_MISSABLE and not self._is_closed(n, self.db.clock)
+        )
+
+    def mark_missed(self, opp_id: str, why: str, note: Optional[str] = None) -> str:
+        """「이건 알려 줬어야 해요」. 사용자의 의견을 기록하고 공고를 알림으로 옮긴다. 판정기를 부르지 않는다."""
+        if why not in MISSED_WHY:
+            raise ValueError("이유를 골라 주세요")
+        if not self.can_mark_missed(opp_id):
+            raise ValueError("지금은 알림으로 옮길 수 없는 공고예요")
+        note = " ".join((note or "").split())[:MISSED_NOTE_MAX] or None
+        was = self.db.current_judgment(opp_id)
+        with self.db.tx():
+            detail = {"why": why, "was": was["reason_code"]}
+            if note:
+                detail["note"] = note
+            self.db.log_action("missed", opp_id, f"notice:{opp_id}", **detail)
+        return self._user_event(EventType.USER_ACTION, {"action": "missed", "opp_id": opp_id})
+
+    def undo_missed(self, opp_id: str) -> str:
+        """「이건 알려 줬어야 해요」로 옮긴 것을 되돌린다."""
+        j = self.db.current_judgment(opp_id)
+        if not j or j["reason_code"] != "user_missed":
+            raise ValueError("알림으로 옮긴 공고가 아니에요")
+        return self._act_on_notice("missed_undo", opp_id)
 
     def block_type(self, category: str, opp_id: Optional[str] = None) -> str:
         """이 유형 추천 끄기. 카드에서 장기 선호(프로필)가 바뀌는 유일한 버튼이다."""

@@ -14,7 +14,7 @@ from glint.normalize import clean_text, extract_deadline, extract_period, make_s
 from glint.pipeline import MAX_ATTEMPTS, NotReady
 from glint.replay import DATASETS, FIELD_EVENTS, FIELD_PROFILE, MALANXIN_EVENTS, SAMPLE_EVENTS, SAMPLE_PROFILE, Replayer, load_events, load_profile
 from glint.scenarios import run_followups, run_scenarios
-from glint.schema import Event, Notice, NoticePayload, Profile
+from glint.schema import Event, Notice, NoticePayload, Period, Profile
 
 REF = date(2026, 12, 14)
 
@@ -144,6 +144,90 @@ def test_repost_that_adds_missing_eligibility_triggers_a_new_judgment(make):
     play_all(r)
     assert judgment(r, "A")["decision"] == "HOLD"
     assert judgment(r, "B")["decision"] == "NOTIFY"
+
+
+# 게시처마다 제목이 다른 같은 활동 (권인석 님 12/17 재현: D11 은 세 곳, D12 는 두 곳에 제목이 달리 올라왔다)
+D31, D17 = date(2026, 12, 31), date(2026, 12, 17)
+
+
+@pytest.mark.parametrize("a, b, expected", [
+    # 홍보 문구를 붙이거나 활동명을 괄호에 넣은 제목
+    (_n("봄날엔 Ai런 맛 어때? AI 영상 이미지 공모전", "봄날엔", D31), _n("봄날엔 [봄날엔, Ai런 맛 어때?] 공모전", "봄날엔", D31), "same"),
+    (_n("봄날엔 Ai런 맛 어때? AI 영상 이미지 공모전", "봄날엔", D31),
+     _n("[총 상금 400만원] 봄날엔 Ai런 맛 어때? AI 영상 이미지 공모전", "(주)봄날엔", D31), "same"),
+    # 영어 표기와 한글 표기
+    (_n("헤어스트로 토닉 숏폼 챌린지 크리에이터 모집", "한국테라케어", D17), _n("HAIRSTRO 숏폼 챌린지 공모전", "한국테라케어", D17), "same"),
+    # 마감일이 다르면 합치지 않고 비슷한 공고로만 둔다
+    (_n("봄날엔 Ai런 맛 어때? AI 영상 이미지 공모전", "봄날엔", D31), _n("봄날엔 [봄날엔, Ai런 맛 어때?] 공모전", "봄날엔", D17), "candidate"),
+    # 부문이 다른 별개 공고일 수 있는 것
+    (_n("데이터 분석 공모전", "가상재단", D31), _n("데이터 시각화 공모전", "가상재단", D31), "candidate"),
+    (_n("청소년 숏폼 영상 공모전", "가상재단", D31), _n("대학생 숏폼 영상 공모전", "가상재단", D31), "different"),
+    (_n("AI 해커톤", "가상대", D31), _n("데이터 해커톤", "가상대", D31), "different"),  # 활동 형태만 겹친다
+    # 주최가 다르고 겹치는 말이 하나뿐인 실제 공고 (D18 · M39, X01 · X06)
+    (_n("2027년 종로청년창업센터 입주경진대회", "성균관대학교 종로청년창업센터", date(2026, 12, 22)),
+     _n("한국장학재단 2027년 창업기숙사 입주생 모집", "한국장학재단", date(2026, 12, 22)), "different"),
+    (_n("신용보증재단중앙회 캐릭터공모전", "신용보증재단중앙회", date(2026, 12, 14)),
+     _n("우리 동네 무명 공간 명칭 공모", "가평군", date(2026, 12, 14)), "different"),
+])
+def test_match_activity_across_sites(a, b, expected):
+    assert match_activity(a, b) == expected
+    assert match_activity(b, a) == expected
+
+
+def test_same_activity_with_different_titles_is_one_card(make):
+    titles = [("캠퍼스픽", "봄날엔 Ai런 맛 어때? AI 영상 이미지 공모전"), ("링커리어", "봄날엔 [봄날엔, Ai런 맛 어때?] 공모전"),
+              ("위비티", "[총 상금 400만원] 봄날엔 Ai런 맛 어때? AI 영상 이미지 공모전")]
+    events = [notice_event(f"D11{s[0]}", title=t, source=s, deadline="2026년 12월 31일", category="공모전") for s, t in titles]
+    r = make(events)
+    play_all(r)
+    assert r.db.one("SELECT COUNT(*) AS n FROM notices")["n"] == 1
+    assert r.db.sources("OPP-001") == ["캠퍼스픽", "링커리어", "위비티"]
+    for eid in ("D11링", "D11위"):
+        assert (judgment(r, eid)["reason_code"], judgment(r, eid)["affects_state"]) == ("duplicate", 0)
+    # 활동명이 정리하고도 다르면 왜 같은 활동으로 봤는지 밝힌다. 상금 꼬리표만 붙은 제목은 원래 같은 이름이다
+    assert "제목은 「봄날엔 [봄날엔, Ai런 맛 어때?] 공모전」로 달랐지만 주최와 마감일이 같은 활동" in judgment(r, "D11링")["reason"]
+    assert judgment(r, "D11위")["reason"].startswith("이미 받은 공고와 같은 활동")
+
+
+def _conflict_events():
+    return [json.loads(line) for line in (FIELD_EVENTS.parent / "conflict.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def test_a_later_deadline_on_another_site_is_not_a_correction(make):
+    """M22: 위비티는 1/29, 더팀스 목록은 1/30. 바꿨다는 말이 없으니 정정이 아니라 게시처마다 다른 것으로 보고 이른 날짜를 지킨다."""
+    r = make(_conflict_events())
+    play_all(r)
+    a = r.db.one("SELECT match, note FROM arrivals WHERE event_id='DEMO_CONFLICT'")
+    assert a["match"] == "deadline_conflict"
+    assert a["note"]["deadline"] == {"source": "더팀스", "date": "2027-01-30", "kept": "2027-01-29"}
+    assert r.db.notice("OPP-001").deadline == date(2027, 1, 29)
+    assert r.db.notice("OPP-001").version == 1
+    j = judgment(r, "DEMO_CONFLICT")
+    assert (j["decision"], j["reason_code"], j["affects_state"]) == ("SILENT", "deadline_conflict", 0)
+    assert "더 이른 1월 29일로 안내해요" in j["reason"]
+    assert r.db.deadline_notes("OPP-001") == [a["note"]["deadline"]]
+
+
+def test_an_earlier_deadline_on_another_site_is_kept_and_marked(make):
+    """순서가 거꾸로 오면 이른 날짜가 새로 온 것이다. 마감일을 앞당기고 다시 판단하되, 정정이 아니라 다른 게시처 표기라고 남긴다."""
+    first, second = _conflict_events()
+    r = make([{**second, "event_id": "A"}, {**first, "event_id": "B"}])
+    play_all(r)
+    a = r.db.one("SELECT match, note FROM arrivals WHERE event_id='B'")
+    assert a["match"] == "changed"
+    n = r.db.notice("OPP-001")
+    assert (n.deadline, n.version) == (date(2027, 1, 29), 2)
+    assert r.db.version_changes("OPP-001")["deadline"]["other_source"] == "위비티"
+
+
+def test_an_announced_extension_on_another_site_is_still_a_change(make):
+    r = make([
+        notice_event("A", deadline="2026년 12월 28일"),
+        notice_event("B", deadline="2027년 1월 5일 (접수 기간 연장)", source="링커리어"),
+    ])
+    play_all(r)
+    assert r.db.one("SELECT match FROM arrivals WHERE event_id='B'")["match"] == "changed"
+    assert r.db.notice("OPP-001").deadline == date(2027, 1, 5)
 
 
 # --- 근거 검증과 실패 처리 -----------------------------------------------------------
@@ -434,8 +518,8 @@ def test_judge_run_is_serialisable(make):
     assert JudgeRun(result=json.loads(raw)).result.decision.value == "NOTIFY"
 
 
-# 알려진 오탐: M30 에는 「활동 기간」 줄이 따로 있는데, 점검이 그 앞 「일정」 줄의 시상식 날짜(1/26)까지 기간으로 읽는다. 데이터는 맞다
-KNOWN_DATA_WARNINGS = {"M30: activity_period 2027-01-05~2027-01-15 이 원문에서 읽은 2027-01-05~2027-01-26 와 다릅니다"}
+# 알려진 점검 경고는 없다. (12/17 권인석 님 검토안에서 M30 원문을 고쳐 「일정」 줄 오탐이 사라졌다)
+KNOWN_DATA_WARNINGS: set[str] = set()
 
 
 def test_field_data_is_ready_to_replay():
@@ -461,8 +545,7 @@ def test_real_notices_on_screen_join_both_collections():
 
 
 def test_keyword_judge_decides_every_real_notice(tmp_path):
-    """화면은 아직 임시 키워드 규칙이 판단한다. 실제 공고 51건이 하나도 「확인 불가」로 남지 않아야 한다.
-    M23 은 「일정:」 줄에서 기간을 읽는데, 예전에는 그 줄을 근거로 들지 못해 서버 근거 검사에서 두 번 다 막혔다."""
+    """화면은 아직 임시 키워드 규칙이 판단한다. 실제 공고 51건이 하나도 「확인 불가」로 남지 않아야 한다."""
     _, files, profile = DATASETS["field"]
     with Ledger(tmp_path / "x.db") as db:
         r = Replayer(db, RuleStubJudge())
@@ -470,8 +553,20 @@ def test_keyword_judge_decides_every_real_notice(tmp_path):
         assert all(s.ok for s in r.play())
         latest = db.all("SELECT * FROM judgments WHERE judgment_id IN (SELECT MAX(judgment_id) FROM judgments GROUP BY opp_id)")
         assert len(latest) == 51 and all(j["decision"] for j in latest), [j["event_id"] for j in latest if not j["decision"]]
-        m23 = next(j for j in latest if j["event_id"] == "M23")
-        assert m23["reason_code"] == "schedule_conflict" and [e["role"] for e in m23["evidence"]] == ["period"]
+
+
+def test_keyword_judge_cites_a_bare_schedule_line(make):
+    """「일정: …」처럼 활동 이름 없이 적힌 줄에서 기간을 읽은 공고도 그 줄을 근거로 든다.
+    예전에는 그 줄을 근거로 들지 못해 서버 근거 검사에서 두 번 다 막혔다(마란신 님 공고 M23 옛 원문)."""
+    raw = "2027 일정 해커톤\n지원 자격: 국내 대학생\n접수 마감: 2026년 12월 28일\n일정: 2027년 1월 6일 ~ 1월 20일\n장소: 서울"
+    ev = {"event_id": "S1", "type": "new_notice", "at": "2026-12-14T09:00",
+          "payload": {"title": "2027 일정 해커톤", "host": "가상대", "category": "해커톤", "source": "학교 공지", "raw_text": raw}}
+    r = make([ev])
+    play_all(r)
+    j = judgment(r, "S1")
+    assert j["decision"], "근거 검사에서 막히면 안 된다"
+    roles = [e["role"] for e in json.loads(j["evidence"])] if isinstance(j["evidence"], str) else [e["role"] for e in j["evidence"]]
+    assert "period" in roles
 
 
 def test_joined_event_files_must_not_share_ids(tmp_path):
@@ -481,3 +576,98 @@ def test_joined_event_files_must_not_share_ids(tmp_path):
     b.write_text(line, encoding="utf-8")
     with pytest.raises(ValueError, match="같은 event_id"):
         load_events([a, b])
+
+
+# --- 키워드 규칙에 옮긴 김범구 님 판단 기준 (12/16, glint/judge/deep_agent.py 의 PROMPT) ---------------------
+# 키워드 규칙은 AI 가 아니다. 정해진 표현만 알아본다. 실제 모델이 꺼져 있을 때와 하루 한도를 다 쓴 날 화면이 이 규칙으로 판단한다.
+
+GRAD = "(졸업 예정자 포함)"
+
+
+@pytest.mark.parametrize("elig, profile, decision, code", [
+    # 나이: 프로필에 값이 있으면 비교하고, 없으면 묻는다
+    (f"지원 자격: 만 19세 이상 대학생 {GRAD}", {}, "HOLD", "profile_incomplete"),
+    (f"지원 자격: 만 19세 이상 대학생 {GRAD}", {"age": 23}, "NOTIFY", "all_match"),
+    (f"지원 자격: 만 19세 이상 대학생 {GRAD}", {"age": 17}, "SILENT", "ineligible"),
+    (f"지원 자격: 만 18세 이상 만 22세 이하 대학생 {GRAD}", {"age": 23}, "SILENT", "ineligible"),
+    # 나이로 부문만 나누는 줄은 자격 조건이 아니다
+    (f"지원 자격: 국내 대학생 {GRAD}\n만 30세 미만은 청년 부문으로 접수", {}, "NOTIFY", "all_match"),
+    # 거주 지역. 「해외」는 국내 거주가 아니다
+    (f"지원 자격: 국내 거주 대학생 {GRAD}", {}, "HOLD", "profile_incomplete"),
+    (f"지원 자격: 국내 거주 대학생 {GRAD}", {"residence": "서울"}, "NOTIFY", "all_match"),
+    (f"지원 자격: 국내 거주 대학생 {GRAD}", {"residence": "해외"}, "SILENT", "ineligible"),
+    (f"지원 자격: 대학생 {GRAD} (한국 거주자도 가능)", {}, "NOTIFY", "all_match"),
+    # 소속 대학. 「국내 대학 재학생」은 조건이 아니다
+    (f"지원 자격: 가상대학교 재학생 {GRAD}", {}, "HOLD", "profile_incomplete"),
+    (f"지원 자격: 가상대학교 재학생 {GRAD}", {"school": "가상대학교"}, "NOTIFY", "all_match"),
+    (f"지원 자격: 가상대학교 재학생 {GRAD}", {"school": "다른대학교"}, "SILENT", "ineligible"),
+    # 대학 부문과 지역 부문 중 하나만 맞아도 된다
+    (f"지원 자격: 가상대학교 재학생 {GRAD} / 인천 지역 거주자", {"residence": "인천"}, "NOTIFY", "all_match"),
+    # 초·중·고 학생만. 대학생 부문이 있으면 거르지 않는다
+    ("지원 자격: 전국 고등학생 팀", {}, "SILENT", "ineligible"),
+    (f"지원 자격: 고등학생 또는 대학생 {GRAD}", {}, "NOTIFY", "all_match"),
+    # 졸업 시기로 빼는 공고 (마란신 님 공고 M39)
+    ("지원 자격: 국내 대학생 (2027년 2월 졸업 예정자는 포함하지 않음)", {}, "SILENT", "ineligible"),
+    # 팀. 지원할 때부터 팀이 있어야 하면 묻고, 혼자도 되면 알린다
+    (f"지원 자격: 대학생 3~5명으로 구성된 팀 {GRAD}", {}, "HOLD", "other"),
+    (f"지원 자격: 대학생 개인 또는 팀 {GRAD}", {}, "NOTIFY", "all_match"),
+    (f"지원 자격: 대학생 {GRAD} *팀 단위 지원 불가", {}, "NOTIFY", "all_match"),
+    # 프로필에 칸이 없는 필수 자격은 충족했다고 보지 않는다
+    (f"지원 자격: 대학생 {GRAD} 중 업력 3년 미만 창업 기업 대표", {}, "HOLD", "profile_incomplete"),
+])
+def test_keyword_judge_checks_conditions_the_profile_answers(make, elig, profile, decision, code):
+    r = make([notice_event("A", elig=elig)], **profile)
+    play_all(r)
+    j = judgment(r, "A")
+    assert (j["status"], j["decision"], j["reason_code"]) == ("ok", decision, code), j["reason"]
+    if decision == "HOLD":
+        action = j["next_action"]
+        assert action["type"] == "ask_user" and action["question"], "짐작하지 않고 물어야 한다"
+
+
+def test_keyword_judge_asks_the_most_decisive_question_first(make):
+    """알 수 없는 조건이 여럿이면 하나만 묻고 나머지는 이유에 적는다."""
+    r = make([notice_event("A", elig=f"지원 자격: 만 19세 이상 국내 거주 대학생 {GRAD}")])
+    play_all(r)
+    j = judgment(r, "A")
+    assert "살고 있나요" in j["next_action"]["question"]
+    assert "나이도 확인이 필요해요" in j["reason"]
+
+
+def test_keyword_judge_puts_the_team_choice_in_the_checklist(make):
+    r = make([notice_event("A", elig=f"지원 자격: 대학생 개인 또는 팀 {GRAD}"),
+              notice_event("B", title="2027 혼자 공모전", elig=f"지원 자격: 대학생 {GRAD} *팀 단위 지원 불가")])
+    play_all(r)
+    labels = {e: [c["label"] for c in judgment(r, e)["next_action"]["checklist"]] for e in "AB"}
+    assert "팀으로 낼지 혼자 낼지 정하기" in labels["A"]
+    assert any(label.startswith("혼자 신청하기") for label in labels["B"])
+
+
+def test_keyword_judge_holds_first_come_notices(make):
+    r = make([notice_event("A", extra="선착순 100명 접수 후 마감")])
+    play_all(r)
+    j = judgment(r, "A")
+    assert (j["decision"], j["reason_code"]) == ("HOLD", "other")
+    assert "접수할 수 있는지" in j["reason"]
+
+
+def test_keyword_judge_holds_a_same_day_deadline_without_a_time(make):
+    """마감 당일인데 마감 시각이 원문에 없으면 묻고, 화면은 이유 앞의 말을 띠로 보여 준다."""
+    r = make([notice_event("A", deadline="2026년 12월 14일"), notice_event("B", title="2027 시각 해커톤", deadline="2026년 12월 14일 18:00")])
+    play_all(r)
+    a, b = judgment(r, "A"), judgment(r, "B")
+    assert a["decision"] == "HOLD" and a["reason"].startswith("오늘 마감 · 마감 시간 확인 필요")
+    assert b["decision"] == "NOTIFY"
+
+
+@pytest.mark.parametrize("busy, regions, decision, code", [
+    ({"start": "2027-01-08", "end": "2027-01-12"}, None, "SILENT", "schedule_conflict"),  # 활동 기간 전체가 안 되는 기간
+    ({"start": "2027-01-10", "end": "2027-01-15"}, None, "HOLD", "schedule_conflict"),  # 하루만 겹친다
+    ({"start": "2027-01-10", "end": "2027-01-15"}, ["부산"], "SILENT", "region_mismatch"),  # 제외할 이유가 먼저다
+])
+def test_keyword_judge_only_silences_a_fully_blocked_schedule(make, busy, regions, decision, code):
+    profile = {"unavailable_periods": [Period(**busy)]} | ({"regions": regions} if regions else {})
+    r = make([notice_event("A")], **profile)
+    play_all(r)
+    j = judgment(r, "A")
+    assert (j["decision"], j["reason_code"]) == (decision, code), j["reason"]

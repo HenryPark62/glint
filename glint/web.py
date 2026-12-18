@@ -24,6 +24,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
+from . import cv as cvlib
+from . import ics
 from . import pdf
 from .judge import load_judge
 from .judge.limit import with_daily_limit
@@ -149,7 +151,7 @@ def _original(db: Ledger, n: Notice, used: set[str]) -> list[dict]:
     return [x for x in [*out, {"text": n.raw_text[pos:], "used": False}] if x["text"]]
 
 
-def _card(db: Ledger, j: dict, today: date) -> dict:
+def _card(db: Ledger, j: dict, today: date, mine: Optional[dict]) -> dict:
     n = db.notice(j["opp_id"])
     draft = db.latest_draft(n.opp_id)
     used = {x["span_id"] for x in j["evidence"] if x["source_type"] == "notice" and x["version"] == n.version}
@@ -172,9 +174,26 @@ def _card(db: Ledger, j: dict, today: date) -> dict:
         "draft": draft and {k: draft[k] for k in ("draft_id", "subject", "body", "status")},
         "changes": db.version_changes(n.opp_id),
         "sources": db.sources(n.opp_id),
+        "deadline_notes": [d for d in db.deadline_notes(n.opp_id) if d["date"] != (n.deadline and n.deadline.isoformat())],
         "similar": [db.notice(c).title for c in similar],
         "timeline": [{k: t[k] for k in ("at", "kind", "code", "text", "detail")} for t in db.timeline(n.opp_id)],
+        # CV 를 넣어 두었으면 공고와 같은 주제·활동 유형이 나온 CV 줄. 판단에는 쓰지 않고 보여 주기만 한다
+        "fit": cvlib.fit(mine, n.title, n.raw_text, n.category),
+        # 캘린더 파일로 받을 수 있는지(/api/calendar/<opp_id>.ics). 알림·자격 확인 필요 공고에 날짜가 있을 때
+        "calendar": _calendar_open(j["decision"], n, today),
+        # 「이건 알려 줬어야 해요」로 옮긴 공고면 그때 고른 이유와 적은 말
+        "missed": _missed(db, n.opp_id) if j["reason_code"] == "user_missed" else None,
     }
+
+
+def _missed(db: Ledger, opp_id: str) -> Optional[dict]:
+    a = db.last_action(opp_id, "missed")
+    return a and {k: a["detail"].get(k) for k in ("why", "note", "was")}
+
+
+def _calendar_open(decision: Optional[str], n: Notice, today: date) -> bool:
+    end = n.deadline or (n.activity_period and n.activity_period.end)
+    return decision in ("NOTIFY", "HOLD") and end is not None and end >= today
 
 
 def state(db: Ledger) -> dict:
@@ -187,9 +206,11 @@ def state(db: Ledger) -> dict:
     ready = [e for e in replies if r.reply_ready(e)]
     sent = bool(ready)
     silent_now = {j["opp_id"] for j in db.current_judgments() if j["decision"] == "SILENT"}
+    missable = {o for o in silent_now if r.pipeline.can_mark_missed(o)}
+    mine = _cv(db)
     # 알렸다가 지원할 수 없게 된 공고는 조용히 지우지 않고 카드로 남긴다
     cards = [
-        _card(db, j, today)
+        _card(db, j, today, mine)
         for j in db.current_judgments()
         if j["decision"] != "SILENT" or j["alert"] == "no_longer_available"
     ]
@@ -200,6 +221,8 @@ def state(db: Ledger) -> dict:
             # 「알림에서 제외한 공고」 칸의 흐린 포스터를 벽의 포스터와 같은 그림으로 그리려고 넣는다
             "category": getattr(db.notice(s["opp_id"]), "category", None),
             "can_restore": s["reason_code"] == "excluded_by_user" and s["opp_id"] in silent_now,
+            # 「이건 알려 줬어야 해요」. 지금 그 공고를 알리지 않는 바로 그 판단일 때만(같은 활동의 다른 글에는 없음)
+            "can_missed": s["opp_id"] in missable and s["affects_state"] == 1,
         }
         for s in db.silent_log()
     ]
@@ -227,6 +250,9 @@ def state(db: Ledger) -> dict:
         "nickname": db.get_meta("nickname", DEFAULT_NICKNAME),
         # 이 장부에 이름을 저장한 적이 있는지. 없으면 화면이 브라우저에 적어 둔 이름을 한 번 되살려 보낸다(app.js)
         "nickname_saved": _saved_nickname(db) is not None,
+        "cv": cvlib.summary(mine),
+        # 「마감일 캘린더에 모두 넣기」에 들어갈 공고 수. /api/calendar.ics 와 같은 기준
+        "calendar_count": sum(c["calendar"] for c in cards),
     }
 
 
@@ -329,7 +355,7 @@ class Act(BaseModel):
 
     action: Literal[
         "step", "play", "reset", "dataset", "approve", "reject", "exclude", "restore", "rejudge", "block", "inbox", "profile",
-        "nickname",
+        "nickname", "cv_clear", "missed", "missed_undo",
     ]
     dataset: Optional[str] = Field(None, max_length=20)
     opp_id: Optional[str] = Field(None, max_length=40)
@@ -340,6 +366,8 @@ class Act(BaseModel):
     text: Optional[str] = Field(None, max_length=20000)
     profile: Optional[Profile] = None
     nickname: Optional[str] = Field(None, max_length=60)  # 앞뒤 공백을 지운 뒤 NICKNAME_MAX 자까지
+    why: Optional[Literal["eligible", "interested", "schedule", "other"]] = None  # 「이건 알려 줬어야 해요」의 이유
+    note: Optional[str] = Field(None, max_length=400)  # 그때 더 적은 말. 공백을 줄인 뒤 MISSED_NOTE_MAX 자까지
 
 
 def _notice_id(db: Ledger, a: Act) -> str:
@@ -377,9 +405,42 @@ def clean_nickname(raw: str) -> str:
     return name
 
 
-def _saved_nickname(db: Ledger) -> Optional[str]:
-    r = db.one("SELECT value FROM meta WHERE key='nickname'")
+def _meta_or_none(db: Ledger, key: str) -> Optional[str]:
+    r = db.one("SELECT value FROM meta WHERE key=?", key)
     return r["value"] if r else None
+
+
+def _saved_nickname(db: Ledger) -> Optional[str]:
+    return _meta_or_none(db, "nickname")
+
+
+# --- CV -------------------------------------------------------------------------
+# CV 는 접속자 장부의 meta(cv)에 개인 정보를 지운 줄만 둔다. 판정 프로필이 아니므로 판정기에는 가지 않고, 모델도 부르지 않는다.
+
+CV_EMPTY = "CV에서 학력이나 경험을 찾지 못했어요. 학력과 활동이 적힌 CV를 넣어 주세요."
+
+
+def _cv(db: Ledger) -> Optional[dict]:
+    return cvlib.stored(db.get_meta("cv"))
+
+
+def _clear_cv(db: Ledger) -> None:
+    with db.tx():
+        db.conn.execute("DELETE FROM meta WHERE key='cv'")
+
+
+def _save_cv(db: Ledger, text: str) -> dict:
+    """CV 를 읽어 장부에 두고, 프로필에 넣을 만한 값을 돌려준다. 프로필은 사용자가 고른 뒤 저장한다."""
+    found = cvlib.read(text, datetime.fromisoformat(db.clock).date())
+    if not found["suggest"] and not found["experiences"]:
+        raise HTTPException(400, CV_EMPTY)
+    with db.tx():
+        db.set_meta("cv", cvlib.keep(found, db.clock))
+    return {
+        "judged": [],
+        "state": state(db),
+        "found": {k: found[k] for k in ("lines", "hidden", "suggest")} | {"experiences": len(found["experiences"])},
+    }
 
 
 def _set_nickname(db: Ledger, raw: Optional[str]) -> None:
@@ -450,7 +511,7 @@ def get_notice(opp_id: str, request: Request, response: Response) -> dict:
         j = db.current_judgment(opp_id)
         if j is None:
             raise HTTPException(404, "공고를 찾을 수 없어요")
-        return _card(db, j, datetime.fromisoformat(db.clock).date())
+        return _card(db, j, datetime.fromisoformat(db.clock).date(), _cv(db))
 
 
 @app.post("/api/act")
@@ -477,16 +538,21 @@ def _act(db: Ledger, a: Act) -> dict:
         "inbox": lambda: _inbox(db, p, a),
         "profile": lambda: _profile(db, p, a),
         "nickname": lambda: _set_nickname(db, a.nickname),
+        "cv_clear": lambda: _clear_cv(db),
+        "missed": lambda: p.mark_missed(_notice_id(db, a), a.why or "", a.note),
+        "missed_undo": lambda: p.undo_missed(_notice_id(db, a)),
     }
     if a.action in ("reset", "dataset"):  # 장부를 통째로 바꾸므로 판단이 달라진 공고를 따로 세지 않는다
-        nickname = _saved_nickname(db)  # 부르는 이름은 장부를 바꿔도 그대로 둔다
+        # 부르는 이름과 넣어 둔 CV 는 장부를 바꿔도 그대로 둔다
+        kept = {k: v for k in ("nickname", "cv") if (v := _meta_or_none(db, k)) is not None}
         try:
             run[a.action]()
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
-        if nickname is not None:
+        if kept:
             with db.tx():
-                db.set_meta("nickname", nickname)
+                for k, v in kept.items():
+                    db.set_meta(k, v)
         return {"judged": [], "state": state(db)}
     return _changes(db, run[a.action])
 
@@ -539,6 +605,105 @@ def _add_pdf(request: Request, response: Response, data: bytes) -> dict:
     with session(request, response) as db:
         p = Replayer(db, judge).pipeline
         return _changes(db, lambda: _add_notice(db, p, pdf.title_of(text), text, "PDF 파일"))
+
+
+class CvIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(..., max_length=cvlib.MAX_CHARS)
+
+
+@app.post("/api/cv")
+def post_cv(c: CvIn, request: Request, response: Response) -> dict:
+    """붙여 넣은 CV 를 읽는다."""
+    if len(re.sub(r"\s", "", c.text)) < 10:
+        raise HTTPException(400, "CV 내용을 붙여 넣어 주세요.")
+    with session(request, response) as db:
+        return _save_cv(db, c.text)
+
+
+@app.post("/api/cv/pdf")
+async def post_cv_pdf(request: Request, response: Response) -> dict:
+    """PDF 로 받은 CV 를 읽는다. 본문은 파일 그대로(application/pdf)."""
+    size = request.headers.get("content-length", "")
+    if size.isdigit() and int(size) > pdf.MAX_BYTES:
+        raise HTTPException(413, "PDF는 10MB까지 올릴 수 있어요")
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > pdf.MAX_BYTES:
+            raise HTTPException(413, "PDF는 10MB까지 올릴 수 있어요")
+    return await run_in_threadpool(_cv_pdf, request, response, bytes(data))
+
+
+def _cv_pdf(request: Request, response: Response, data: bytes) -> dict:
+    try:
+        text = pdf.pdf_text(data)
+    except ValueError as e:
+        msg = "PDF에서 글자를 찾지 못했어요. 스캔한 PDF는 아직 읽지 못해요. CV 글을 붙여 넣어 주세요." if str(e) == pdf.EMPTY else str(e)
+        raise HTTPException(400, msg) from e
+    with session(request, response) as db:
+        return _save_cv(db, text)
+
+
+@app.get("/api/outline/{opp_id}")
+def get_outline(opp_id: str, request: Request, response: Response) -> dict:
+    """공고 하나의 지원서 뼈대. 문장은 쓰지 않고, 공고 줄과 CV 줄을 「쓸 거리」로 짝지어 준다."""
+    with session(request, response) as db:
+        n = db.notice(opp_id) if db.current_judgment(opp_id) else None
+        if n is None:
+            raise HTTPException(404, "공고를 찾을 수 없어요")
+        return cvlib.outline(_cv(db), n.title, n.raw_text, n.category)
+
+
+def _calendar_events(db: Ledger, opp_id: str) -> Optional[tuple[Notice, list[str]]]:
+    """캘린더에 넣을 공고 하나의 일정. 알림·자격 확인 필요 공고만 넣는다. 그 밖이면 None."""
+    j = db.current_judgment(opp_id)
+    if not j or j["decision"] not in ("NOTIFY", "HOLD"):
+        return None
+    n = db.notice(opp_id)
+    url = n.url if n.url and n.url.startswith(("https://", "http://")) else None
+    others = [d for d in db.deadline_notes(opp_id) if d["date"] != (n.deadline and n.deadline.isoformat())]
+    todo = [x["label"] for x in j["next_action"].get("checklist", [])]
+    return n, ics.events(n, j["decision"], j["reason"], todo, url, others)
+
+
+def _calendar_response(body: str, name: str, response: Response) -> Response:
+    out = Response(body, media_type="text/calendar; charset=utf-8",
+                   headers={"Content-Disposition": ics.filename_header(name), "Cache-Control": "no-store"})
+    for k, v in response.headers.items():  # 처음 온 사람이면 session() 이 붙인 쿠키
+        if k == "set-cookie":
+            out.headers.append(k, v)
+    return out
+
+
+@app.get("/api/calendar.ics")
+def get_calendar_all(request: Request, response: Response) -> Response:
+    """아직 마감 전인 알림·자격 확인 필요 공고를 한 파일로. 지난 공고는 넣지 않는다."""
+    with session(request, response) as db:
+        today = datetime.fromisoformat(db.clock).date()
+        vevents: list[str] = []
+        for j in db.current_judgments():
+            if not _calendar_open(j["decision"], db.notice(j["opp_id"]), today):
+                continue
+            got = _calendar_events(db, j["opp_id"])
+            if got:
+                vevents += got[1]
+        if not vevents:
+            raise HTTPException(404, "캘린더에 넣을 공고가 없어요")
+        return _calendar_response(ics.calendar(vevents), "Glimy 마감일 모음", response)
+
+
+@app.get("/api/calendar/{opp_id}.ics")
+def get_calendar(opp_id: str, request: Request, response: Response) -> Response:
+    """공고 하나의 마감일과 활동 기간. 휴대폰에서 열면 캘린더 앱이 받아 준다."""
+    with session(request, response) as db:
+        got = _calendar_events(db, opp_id) if db.one("SELECT 1 AS x FROM notices WHERE opp_id=?", opp_id) else None
+        if got is None:
+            raise HTTPException(404, "캘린더에 넣을 수 있는 공고가 아니에요")
+        n, vevents = got
+        if not vevents:
+            raise HTTPException(404, "공고에 마감일이나 활동 기간이 없어요")
+        return _calendar_response(ics.calendar(vevents), n.title, response)
 
 
 @app.get("/healthz")

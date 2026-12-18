@@ -248,6 +248,61 @@ def test_inbox(visitor):
     assert "공고 제목" in act(c, "inbox", 400, title=" ", text="")["detail"]
 
 
+def test_pasted_post_from_another_site_joins_the_same_card(visitor):
+    """실제 공고 D11(캠퍼스픽)을 링커리어 제목으로 붙여 넣으면 같은 카드에 합쳐지고, 늦은 마감일은 정정이 아니라 다른 표기로 보인다."""
+    c = visitor()
+    s = act(c, "dataset", dataset="field")["state"]
+    before = len(s["cards"])
+    text = "주최: 봄날엔\n참가 자격: 만 14세 이상 국내 거주 내국인\n접수 마감: 2026-12-31"
+    out = act(c, "inbox", title="봄날엔 [봄날엔, Ai런 맛 어때?] 공모전", text=text)
+    assert out["judged"][0]["decision"] == "SILENT"
+    s = out["state"]
+    assert len(s["cards"]) == before
+    d11 = card(s, "봄날엔 Ai런")
+    assert d11["sources"][-1] == "수신함" and d11["deadline_notes"] == []
+    # 같은 제목인데 마감일만 늦게 적힌 글: 합치되 이른 날짜를 지키고 다르게 적혔다고 알린다
+    later = text.replace("2026-12-31", "2027-01-05")
+    out = act(c, "inbox", title="봄날엔 Ai런 맛 어때? AI 영상 이미지 공모전", text=later)
+    d11 = card(out["state"], "봄날엔 Ai런")
+    assert d11["deadline"] == "2026-12-31"
+    assert d11["deadline_notes"] == [{"source": "수신함", "date": "2027-01-05", "kept": "2026-12-31"}]
+    assert len(out["state"]["cards"]) == before
+    # 제목도 마감일도 다르면 확신할 수 없어 따로 두고, 비슷한 공고라고만 알린다
+    out = act(c, "inbox", title="봄날엔 [봄날엔, Ai런 맛 어때?] 공모전", text=later)
+    assert len(out["state"]["cards"]) == before + 1
+    assert card(out["state"], "[봄날엔, Ai런")["similar"] == [d11["title"]]
+
+
+def test_calendar_download(visitor):
+    c = visitor()
+    s = act(c, "step")["state"]
+    k = next(x for x in s["cards"] if x["decision"] == "NOTIFY")
+    assert k["calendar"] and s["calendar_count"] == 1
+    r = c.get(f"/api/calendar/{k['opp_id']}.ics")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/calendar")
+    assert r.headers["content-disposition"].startswith("attachment;")
+    body = r.text.replace("\r\n ", "")
+    assert body.startswith("BEGIN:VCALENDAR\r\n") and body.endswith("END:VCALENDAR\r\n")
+    assert re.search(r"SUMMARY:\[마감( \d\d:\d\d)?\] " + re.escape(k["title"]), body)
+    assert f"DTSTART;VALUE=DATE:{k['deadline'].replace('-', '')}" in body
+    every = c.get("/api/calendar.ics")
+    assert every.status_code == 200 and every.text.count("BEGIN:VEVENT") == r.text.count("BEGIN:VEVENT")
+    assert c.get("/api/calendar/OPP-999.ics").status_code == 404
+
+
+def test_calendar_only_for_open_alerts_and_holds(visitor):
+    c = visitor()
+    s = act(c, "play")["state"]
+    open_ = [x for x in s["cards"] if x["calendar"]]
+    assert open_ and all(x["decision"] in ("NOTIFY", "HOLD") and (x["days_left"] is None or x["days_left"] >= 0) for x in open_)
+    assert s["calendar_count"] == len(open_)
+    every = c.get("/api/calendar.ics").text.replace("\r\n ", "")
+    assert every.count("UID:") == sum(1 + bool(x["activity_period"]) for x in open_)
+    silent = next(x["opp_id"] for x in s["silent"] if all(k["opp_id"] != x["opp_id"] for k in s["cards"]))
+    assert c.get(f"/api/calendar/{silent}.ics").status_code == 404
+
+
 def make_pdf(lines):
     """글자층이 있는 한 쪽짜리 PDF. 기본 글꼴만 써서 영문으로 만든다."""
     content = "BT /F1 12 Tf 72 720 Td 14 TL " + " ".join(f"({x}) Tj T*" for x in lines) + " ET"
@@ -460,3 +515,137 @@ def test_service_page_has_no_inline_script_or_style(visitor):
     js = "".join(p.read_text(encoding="utf-8") for p in Path(web.WEB).glob("*.js"))
     assert 'setAttribute("style"' not in js and "setAttribute('style'" not in js
     assert "https://" not in (Path(web.WEB) / "style.css").read_text(encoding="utf-8")  # 글꼴과 그림은 같은 주소에서만
+
+
+# --- CV ---------------------------------------------------------------------------
+
+CV_SAMPLE = (Path(web.WEB) / "cv-sample.txt").read_text(encoding="utf-8")
+
+
+def post_cv(c, text, status=200):
+    r = c.post("/api/cv", json={"text": text})
+    assert r.status_code == status, r.text
+    return r.json()
+
+
+def test_cv_suggests_without_saving_the_profile_or_judging(visitor, tmp_path):
+    c = visitor(empty=False)
+    before = c.get("/api/state").json()
+    out = post_cv(c, CV_SAMPLE)
+    assert out["judged"] == [] and out["state"]["profile"] == before["profile"]  # 고르기 전에는 프로필을 바꾸지 않는다
+    assert out["found"]["suggest"]["major"]["value"] == "산업공학" and out["found"]["hidden"] == 5
+    assert out["state"]["cv"]["experiences"] == 5
+    fits = {x["title"]: [f["label"] for f in x["fit"]] for x in out["state"]["cards"]}
+    assert fits["[정정] 2027 캠퍼스 AI 해커톤"] == ["해커톤", "AI"]
+    assert all("fit" in x for x in before["cards"]) and all(x["fit"] == [] for x in before["cards"])
+    # 장부에는 연락처를 지운 줄만 남는다
+    (path,) = ledgers(tmp_path)
+    with Ledger(path) as db:
+        kept = db.get_meta("cv")
+    assert kept and "010-0000-0000" not in kept and "example.com" not in kept and "가상로" not in kept
+
+
+def test_cv_survives_reset_and_dataset_switch_and_can_be_cleared(visitor):
+    c = visitor(empty=False)
+    post_cv(c, CV_SAMPLE)
+    assert act(c, "reset")["state"]["cv"] is not None
+    s = act(c, "dataset", dataset="field")["state"]
+    assert s["cv"] is not None and any(x["fit"] for x in s["cards"])
+    s = act(c, "cv_clear")["state"]
+    assert s["cv"] is None and all(x["fit"] == [] for x in s["cards"])
+
+
+def test_cv_input_errors(visitor):
+    c = visitor(empty=False)
+    assert "CV 내용" in post_cv(c, "  ", 400)["detail"]
+    assert "학력이나 경험" in post_cv(c, "안녕하세요 반갑습니다 잘 부탁드립니다", 400)["detail"]
+    assert c.post("/api/cv", json={"text": "가" * 30001}).status_code == 422
+    r = c.post("/api/cv/pdf", content=make_pdf([]), headers={"content-type": "application/pdf"})
+    assert r.status_code == 400 and "CV 글을 붙여 넣어" in r.json()["detail"]
+
+
+def test_cv_pdf(visitor):
+    c = visitor(empty=False)
+    r = c.post("/api/cv/pdf", content=make_pdf(["Experience", "2025 AI hackathon team lead", "Data analysis club"]),
+               headers={"content-type": "application/pdf"})
+    assert r.status_code == 200, r.text
+    found = r.json()["found"]
+    assert [x["value"] for x in found["suggest"]["interests"]] == ["해커톤"] and "AI" in [x["value"] for x in found["suggest"]["topics"]]
+
+
+def test_outline_endpoint(visitor):
+    c = visitor(empty=False)
+    opp = next(x["opp_id"] for x in c.get("/api/state").json()["cards"] if "데이터 챌린지" in x["title"])
+    bare = c.get(f"/api/outline/{opp}").json()
+    assert not bare["has_cv"] and bare["sections"][1]["cv"] == []
+    post_cv(c, CV_SAMPLE)
+    o = c.get(f"/api/outline/{opp}").json()
+    assert o["has_cv"] and any("데이터 분석 동아리" in x for x in o["sections"][1]["cv"])
+    assert c.get("/api/outline/nope").status_code == 404
+
+
+def attempts(path):
+    with Ledger(ledgers(path)[0]) as db:
+        return db.one("SELECT COUNT(*) AS n FROM attempts")["n"]
+
+
+def test_missed_moves_a_silent_notice_to_alerts_and_back(visitor, tmp_path):
+    """「이건 알려 줬어야 해요」: 이유를 남기고 알림으로 옮긴다. 판정기는 부르지 않고, 되돌리면 원래 판단으로 돌아간다."""
+    c = visitor()
+    s = act(c, "play")["state"]
+    item = next(x for x in s["silent"] if x["can_missed"])
+    before, tried = s["counts"], attempts(tmp_path)
+    note = "학교 공지에는   우리 과도 된다고 했어요"
+    s = act(c, "missed", opp_id=item["opp_id"], why="eligible", note=note)["state"]
+    k = next(x for x in s["cards"] if x["opp_id"] == item["opp_id"])
+    assert (k["decision"], k["reason_code"]) == ("NOTIFY", "user_missed")
+    assert k["missed"] == {"why": "eligible", "note": "학교 공지에는 우리 과도 된다고 했어요", "was": item["reason_code"]}
+    assert k["reason"].startswith("알려 주신 대로 알림으로 옮겼어요.") and item["reason"].rstrip(".") in k["reason"]
+    assert all(x["opp_id"] != item["opp_id"] for x in s["silent"])
+    assert s["counts"]["NOTIFY"] == before["NOTIFY"] + 1 and s["counts"]["SILENT"] == before["SILENT"] - 1
+    assert any(f["kind"] == "action" and f["code"] == "missed" for f in s["feed"])
+    due = [i for i in k["checklist"] if "마감 전에" in i["label"]]
+    assert all("마감" in i["quote"] for i in due)  # 「접수 시작」 줄이 아니라 마감이 적힌 줄
+    assert attempts(tmp_path) == tried  # 모델을 부르지 않았다
+    # 프로필을 바꿔 다시 판단해도 사용자가 옮긴 공고는 그대로 둔다
+    p = {**s["profile"], "regions": [*s["profile"]["regions"], "제주"]}
+    s = act(c, "profile", profile=p)["state"]
+    assert next(x for x in s["cards"] if x["opp_id"] == item["opp_id"])["reason_code"] == "user_missed"
+    # 되돌리기: 그 사이 프로필이 바뀌었으므로 다시 판단한다
+    s = act(c, "missed_undo", opp_id=item["opp_id"])["state"]
+    back = next(x for x in s["silent"] if x["opp_id"] == item["opp_id"])
+    assert back["reason_code"] == item["reason_code"] and back["can_missed"]
+    assert all(x["opp_id"] != item["opp_id"] for x in s["cards"])
+
+
+def test_missed_undo_without_changes_reuses_the_old_judgment(visitor, tmp_path):
+    c = visitor()
+    s = act(c, "play")["state"]
+    item = next(x for x in s["silent"] if x["can_missed"])
+    act(c, "missed", opp_id=item["opp_id"], why="interested")
+    tried = attempts(tmp_path)
+    s = act(c, "missed_undo", opp_id=item["opp_id"])["state"]
+    back = next(x for x in s["silent"] if x["opp_id"] == item["opp_id"])
+    assert (back["reason_code"], back["reason"]) == (item["reason_code"], item["reason"])
+    assert attempts(tmp_path) == tried
+    hist = c.get(f"/api/notice/{item['opp_id']}").json()["timeline"]
+    assert [t["code"] for t in hist if t["kind"] == "action"] == ["missed", "missed_undo"]
+    assert next(t for t in hist if t["code"] == "missed")["detail"]["why"] == "interested"
+
+
+def test_missed_only_where_it_makes_sense(visitor):
+    c = visitor()
+    s = act(c, "play")["state"]
+    for x in s["silent"]:
+        if x["reason_code"] in ("duplicate", "stale_repost", "deadline_conflict", "excluded_by_user", "type_blocked", "closed"):
+            assert not x["can_missed"], x["reason_code"]
+    alert = next(x for x in s["cards"] if x["decision"] == "NOTIFY")
+    assert "알림으로 옮길 수 없는" in act(c, "missed", 400, opp_id=alert["opp_id"], why="other")["detail"]
+    item = next(x for x in s["silent"] if x["can_missed"])
+    assert "이유를 골라" in act(c, "missed", 400, opp_id=item["opp_id"])["detail"]
+    act(c, "missed", 422, opp_id=item["opp_id"], why="because")
+    assert "옮긴 공고가 아니" in act(c, "missed_undo", 400, opp_id=item["opp_id"])["detail"]
+    # 사용자가 제외한 공고는 「제외 취소」가 따로 있다
+    s = act(c, "exclude", opp_id=alert["opp_id"])["state"]
+    mine = next(x for x in s["silent"] if x["opp_id"] == alert["opp_id"])
+    assert mine["can_restore"] and not mine["can_missed"]
