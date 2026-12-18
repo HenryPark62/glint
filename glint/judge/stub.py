@@ -61,8 +61,18 @@ _DEBUT = re.compile(r"미등단|등단하지")
 _FIRST_COME = re.compile(r"선착순")
 _LABEL = re.compile(r"^[^:：]{1,12}[:：]\s*")
 _ASK_PROFILE = "내 프로필에 적어 주시면 다시 판단할게요."
+# 장소 줄. 온라인을 고른 사람에게는 비대면·원격·Zoom 도 온라인이다. 지역 이름 없이 「추후 공지」·「미정」이면 아직 정해지지 않은 장소다
+_ONLINE = re.compile(r"온라인|비대면|원격|zoom|웨비나|webinar|online", re.I)
+_UNSETTLED = re.compile(
+    r"미정|미확정|추후|정해지면|확정\s*(?:후|되면|시|예정)|결정\s*(?:후|되면|예정)|(?:별도|개별)\s*(?:공지|안내|통보)"
+    r"|(?:공지|안내|발표|통보)\s*예정|협의|TBD|TBA",
+    re.I,
+)
+_REGION_WORDS = re.compile(
+    r"서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|충청|전북|전남|전라|경북|경남|경상|제주|해외|국외"
+)
 # 알 수 없는 조건이 여럿이면 이 순서로 먼저 묻는다
-_ORDER = ["today", "schedule", "school", "home", "age", "startup", "course", "debut", "team", "first_come"]
+_ORDER = ["today", "schedule", "place", "school", "home", "age", "startup", "course", "debut", "team", "first_come"]
 
 
 def _eul(word: str) -> str:
@@ -107,7 +117,8 @@ class RuleStubJudge:
             return JudgeResult(decision=Decision.SILENT, reason_code=code, reason=reason, evidence=evidence)
 
         period = Period(**notice["activity_period"]) if notice["activity_period"] else None
-        partly: Optional[dict] = None
+        # 바로 제외하지는 않지만 확인해야 하는 조건(일부만 겹치는 일정, 정해지지 않은 장소). 제외할 이유가 없을 때만 묻는다
+        pending: list[dict] = []
         deadline = date.fromisoformat(notice["deadline"]) if notice["deadline"] else None
         deadline_ev = find(r"마감|접수|모집\s*기간|신청\s*기간|까지", "deadline")[:1]
         # 「일정: …」처럼 활동 이름 없이 적힌 줄에서 기간을 읽은 공고도 그 줄을 근거로 든다(마란신 님 공고 M23)
@@ -132,17 +143,27 @@ class RuleStubJudge:
             # 일부만 겹치면 바로 돌려주지 않는다. 지역·자격처럼 제외할 이유가 있으면 그쪽이 먼저다
             busy = next((b for b in p.unavailable_periods if period.overlaps(b)), None)
             if busy:
-                partly = {
+                pending.append({
                     "key": "schedule", "code": "schedule_conflict", "label": "참석 일정",
                     "reason": f"활동 기간의 일부가 참여할 수 없는 기간({busy.start} ~ {busy.end})과 겹쳐요. "
                     "그날 꼭 참석해야 하는지 확인이 필요해요.",
                     "question": f"{busy.start} ~ {busy.end}에 꼭 참석해야 하는 일정인지 공고에서 확인해 보셨나요?",
                     "spans": [], "ev": period_ev or [ev(spans[0], "other")],
-                }
+                })
         loc = notice["location"]
-        if p.regions and loc and not any(r in loc for r in p.regions):
-            where = find(r"장소|지역", "location")[:1]
-            return silent("region_mismatch", f"활동 장소({loc})가 갈 수 있는 지역 밖이에요.", where)
+        online = "온라인" in p.regions and bool(loc and _ONLINE.search(loc))
+        if p.regions and loc and not online and not any(r in loc for r in p.regions):
+            where = find(r"장소|지역|활동지", "location")[:1]
+            if not (_UNSETTLED.search(loc) and not _REGION_WORDS.search(loc)):
+                return silent("region_mismatch", f"활동 장소({loc})가 갈 수 있는 지역 밖이에요.", where)
+            # 장소가 아직 정해지지 않았다. 지역 밖으로 단정하지 않고 묻는다(정은 님 1차 독립 테스트에서 찾은 유형).
+            # 지역 규칙 결과(region_mismatch)로 내면 Deep Agents 가 모델 없이 끝내므로 other 로 낸다
+            pending.append({
+                "key": "place", "code": "other", "label": "활동 장소",
+                "reason": f"활동 장소가 아직 정해지지 않았어요({loc}). 장소가 정해지면 갈 수 있는 지역인지 확인이 필요해요.",
+                "question": "활동 장소가 정해지면 갈 수 있는 곳인지 확인해 보셨나요?",
+                "spans": [], "ev": where or [ev(spans[0], "other")],
+            })
 
         elig = [s for s in spans if ELIGIBILITY.search(s["text"]) and s["text"] != notice["title"]]
         elig_ev = [ev(s, "eligibility") for s in elig]
@@ -173,8 +194,8 @@ class RuleStubJudge:
         # 프로필로 확인할 조건. 어긋나면 침묵이 먼저이고, 알 수 없으면 짐작하지 않고 묻는다
         today = date.fromisoformat(ctx.now[:10])
         fail, unknown, extra = self._conditions(notice, spans, p, today, deadline)
-        if partly and not fail:
-            unknown = sorted([*unknown, partly], key=lambda u: _ORDER.index(u["key"]))
+        if pending and not fail:
+            unknown = sorted([*unknown, *pending], key=lambda u: _ORDER.index(u["key"]))
         if fail:
             reason, where = fail
             return silent("ineligible", reason, [ev(s, "eligibility") for s in _uniq(where)])
@@ -237,7 +258,7 @@ class RuleStubJudge:
     ) -> tuple[Optional[tuple[str, list[dict]]], list[dict], list[tuple[str, dict]]]:
         """프로필로 확인할 조건. (어긋난 조건, 알 수 없는 조건 목록, 알림일 때 준비 목록에 더할 것)을 돌려준다.
 
-        알 수 없는 조건은 먼저 물을 것부터 놓는다(_ORDER). 일부만 겹치는 일정은 _decide 가 끼워 넣는다.
+        알 수 없는 조건은 먼저 물을 것부터 놓는다(_ORDER). 일부만 겹치는 일정과 정해지지 않은 장소는 _decide 가 끼워 넣는다.
         """
         conds = [s for s in spans if s["text"] != notice["title"] and not _OTHER_FIELD.match(s["text"])]
         text = " / ".join(s["text"] for s in conds)
