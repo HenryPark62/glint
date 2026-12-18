@@ -46,6 +46,9 @@ _LOCAL_SCHOOL = re.compile(r"([가-힣]{2,})\s*지역\s*대학(?:교)?\s*재학�
 _KIDS = re.compile(r"고등학생|고등부|중·고등|중고등학생|초등학생|초·중·고")
 _ADULT_OK = re.compile(r"대학생|대학\(원\)|대학원|일반|성인|대학부|청년|누구나")
 # 「2027년 2월 졸업(예정)자는 포함하지 않음」
+# 「대학원생만」이라고 쓰지 않아도 대학원 과정만 적고 학부·대학생을 적지 않은 자격(마란신 님 공고 M33 「일반대학원 등록 중인 학생」)
+_GRAD_ONLY = re.compile(r"일반대학원|대학원\s*(?:생|재학|등록|과정)|석사|박사")
+_UNDERGRAD_OK = re.compile(r"학부|대학생|대학\s*\(\s*원\s*\)|누구나|일반인|성인|청년|국민")
 _GRAD_OUT = re.compile(r"(\d{4})\s*년\s*(\d{1,2})\s*월\s*졸업\s*\(?\s*예정\s*\)?\s*자?\S*\s*(?:는|은)?\s*(?:포함하지|제외|지원\s*불가|불가)")
 # 지원할 때부터 팀이 있어야 하는 공고. 「개인 또는 팀」처럼 혼자도 낼 수 있으면 팀을 묻지 않는다
 _TEAM_REQ = re.compile(r"\d+\s*(?:명|인)\s*(?:이상\s*)?(?:~[^팀]{0,20})?(?:으로|로)?\s*(?:구성된|구성한)?\s*팀|\d+\s*~\s*\d+\s*명\s*팀|팀\s*단위|팀으로\s*(?:만\s*)?(?:신청|지원|참가)")
@@ -61,15 +64,30 @@ _DEBUT = re.compile(r"미등단|등단하지")
 _FIRST_COME = re.compile(r"선착순")
 _LABEL = re.compile(r"^[^:：]{1,12}[:：]\s*")
 _ASK_PROFILE = "내 프로필에 적어 주시면 다시 판단할게요."
-# 장소 줄. 온라인을 고른 사람에게는 비대면·원격·Zoom 도 온라인이다. 지역 이름 없이 「추후 공지」·「미정」이면 아직 정해지지 않은 장소다
+# 장소 줄. 온라인을 고른 사람에게는 비대면·원격·Zoom 도 온라인이다. 「추후 공지」·「미정」이면 아직 정해지지 않은 장소다
 _ONLINE = re.compile(r"온라인|비대면|원격|zoom|웨비나|webinar|online", re.I)
 _UNSETTLED = re.compile(
     r"미정|미확정|추후|정해지면|확정\s*(?:후|되면|시|예정)|결정\s*(?:후|되면|예정)|(?:별도|개별)\s*(?:공지|안내|통보)"
     r"|(?:공지|안내|발표|통보)\s*예정|협의|TBD|TBA",
     re.I,
 )
-_REGION_WORDS = re.compile(
-    r"서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|충청|전북|전남|전라|경북|경남|경상|제주|해외|국외"
+# 장소에 적힌 지역. 이 이름을 읽어야 「갈 수 있는 지역 밖」이라고 단정한다. 도 이름 없이 시 이름만 적는 경우가 많아 주요 시도 넣었다.
+# 이름 뒤에 한글이 바로 붙으면 지역으로 읽지 않는다(경기장, 충남대학교, 세종문화회관, 고양이). 그런 장소는 모델이 판단한다
+_AREA = {
+    "서울": "서울", "부산": "부산", "대구": "대구", "인천": "인천", "광주": "광주", "대전": "대전", "울산": "울산", "세종": "세종",
+    "경기": "경기", "강원": "강원", "충북": "충북", "충청북": "충북", "충남": "충남", "충청남": "충남", "전북": "전북", "전라북": "전북",
+    "전남": "전남", "전라남": "전남", "경북": "경북", "경상북": "경북", "경남": "경남", "경상남": "경남", "제주": "제주",
+    "수원": "경기", "성남": "경기", "판교": "경기", "분당": "경기", "용인": "경기", "고양": "경기", "일산": "경기", "화성": "경기",
+    "안산": "경기", "안양": "경기", "부천": "경기", "평택": "경기", "의정부": "경기", "파주": "경기", "김포": "경기", "송도": "인천",
+    "춘천": "강원", "원주": "강원", "강릉": "강원", "속초": "강원", "평창": "강원", "청주": "충북", "충주": "충북",
+    "천안": "충남", "아산": "충남", "공주": "충남", "서산": "충남", "당진": "충남", "전주": "전북", "군산": "전북", "익산": "전북",
+    "목포": "전남", "여수": "전남", "순천": "전남", "나주": "전남", "포항": "경북", "경주": "경북", "구미": "경북", "안동": "경북",
+    "경산": "경북", "창원": "경남", "김해": "경남", "진주": "경남", "거제": "경남", "양산": "경남", "통영": "경남", "서귀포": "제주",
+    "해외": "해외", "국외": "해외", "미국": "해외", "일본": "해외", "중국": "해외", "영국": "해외", "독일": "해외", "프랑스": "해외",
+    "캐나다": "해외", "호주": "해외", "싱가포르": "해외", "베트남": "해외", "대만": "해외", "홍콩": "해외",
+}
+_AREA_NAME = re.compile(
+    "(" + "|".join(sorted(_AREA, key=len, reverse=True)) + r")(?:특별시|광역시|특별자치시|특별자치도|도|시|군)?(?![가-힣])"
 )
 # 알 수 없는 조건이 여럿이면 이 순서로 먼저 묻는다
 _ORDER = ["today", "schedule", "place", "school", "home", "age", "startup", "course", "debut", "team", "first_come"]
@@ -151,17 +169,22 @@ class RuleStubJudge:
                     "spans": [], "ev": period_ev or [ev(spans[0], "other")],
                 })
         loc = notice["location"]
-        online = "온라인" in p.regions and bool(loc and _ONLINE.search(loc))
-        if p.regions and loc and not online and not any(r in loc for r in p.regions):
+        # 온라인도 지역 하나로 본다. 프로필에서 온라인을 고르지 않았으면 온라인 공고는 지역 밖이다
+        areas = {_AREA[m[1]] for m in _AREA_NAME.finditer(loc or "")} | ({"온라인"} if loc and _ONLINE.search(loc) else set())
+        if p.regions and loc and not any(r in loc for r in p.regions) and not areas & set(p.regions):
             where = find(r"장소|지역|활동지", "location")[:1]
-            if not (_UNSETTLED.search(loc) and not _REGION_WORDS.search(loc)):
+            if areas:
                 return silent("region_mismatch", f"활동 장소({loc})가 갈 수 있는 지역 밖이에요.", where)
-            # 장소가 아직 정해지지 않았다. 지역 밖으로 단정하지 않고 묻는다(정은 님 1차 독립 테스트에서 찾은 유형).
-            # 지역 규칙 결과(region_mismatch)로 내면 Deep Agents 가 모델 없이 끝내므로 other 로 낸다
+            # 지역 이름이 없다. 장소가 아직 정해지지 않았거나(정은 님 1차 독립 테스트에서 찾은 유형) 건물 이름만 있다.
+            # 지역 밖으로 단정하지 않고 묻는다. 지역 규칙 결과(region_mismatch)로 내면 Deep Agents 가 모델 없이 끝내므로 other 로 낸다
+            if _UNSETTLED.search(loc):
+                reason = f"활동 장소가 아직 정해지지 않았어요({loc}). 장소가 정해지면 갈 수 있는 지역인지 확인이 필요해요."
+                question = "활동 장소가 정해지면 갈 수 있는 곳인지 확인해 보셨나요?"
+            else:
+                reason = f"활동 장소({loc})만으로는 갈 수 있는 지역인지 알 수 없어요. 어느 지역인지 확인이 필요해요."
+                question = "활동 장소가 갈 수 있는 곳인지 확인해 보셨나요?"
             pending.append({
-                "key": "place", "code": "other", "label": "활동 장소",
-                "reason": f"활동 장소가 아직 정해지지 않았어요({loc}). 장소가 정해지면 갈 수 있는 지역인지 확인이 필요해요.",
-                "question": "활동 장소가 정해지면 갈 수 있는 곳인지 확인해 보셨나요?",
+                "key": "place", "code": "other", "label": "활동 장소", "reason": reason, "question": question,
                 "spans": [], "ev": where or [ev(spans[0], "other")],
             })
 
@@ -402,7 +425,7 @@ class RuleStubJudge:
             return False, "ineligible", "휴학생은 지원할 수 없어요."
         if grad and re.search(r"학부\s*재학생만|학부생만", text):
             return False, "ineligible", "학부 재학생만 지원할 수 있어요."
-        if not grad and re.search(r"대학원생만", text):
+        if not grad and (re.search(r"대학원생만", text) or (_GRAD_ONLY.search(text) and not _UNDERGRAD_OK.search(text))):
             return False, "ineligible", "대학원생만 지원할 수 있어요."
         if "누구나" in text or re.search(r"졸업\s*예정자[^,/]*(포함|가능)", text):
             return True, "all_match", "공고의 지원 자격에 내 학적이 포함돼요."
