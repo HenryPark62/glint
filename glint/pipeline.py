@@ -9,6 +9,7 @@ from typing import Any, Optional
 
 from .dedup import activity_key, announces_change, detect_changes, match_activity
 from .judge import Judge, JudgeRun
+from .judge.limit import instead, service_error
 from .ledger import Ledger, LedgerReader, now_real
 from .normalize import MAX_RAW_CHARS, clean_text, extract_deadline, extract_host, extract_location, extract_period, make_spans
 from .schema import (
@@ -317,12 +318,16 @@ class Pipeline:
             now=self.db.clock,
             changes=changes,
         )
+        # 하루 한도 감싸개(judge/limit.py)에는 모델 대신 판단할 키워드 규칙이 딸려 있다. 화면 서버만 감싼다
+        fallback = getattr(self.judge, "fallback", None)
         feedback: list[str] = []
         status = "error"
+        n = 0
         for n in range(1, MAX_ATTEMPTS + 1):
             started = time.perf_counter()
             run, result = None, None
             trace: dict = {}
+            down = False
             try:
                 run = self.judge.judge(ctx, self.reader, feedback)
                 result = run.result.model_copy(deep=True)
@@ -330,6 +335,7 @@ class Pipeline:
                 status = "unverified" if feedback else "ok"
             except Exception as e:  # 판정기는 외부 API 를 부른다. 실패도 기록하고 다음 공고로 넘어간다
                 feedback, status = [f"{type(e).__name__}: {e}"], "error"
+                down = service_error(e)
                 # 판정기가 실패하기 전까지의 추적 정보(run_id·모델·토큰·수행 단계)를 예외에 붙여 주면 함께 남긴다
                 partial = getattr(e, "judge_trace", None) or {}
                 trace = {k: partial[k] for k in JudgeRun.model_fields if k != "result" and k in partial}
@@ -343,7 +349,7 @@ class Pipeline:
                     version=notice.version,
                     profile_version=pv,
                     n=n,
-                    judge=self.judge.name,
+                    judge=self._judge_name(run),
                     ok=int(status == "ok"),
                     errors=feedback,
                     result=run.result.model_dump_json() if run else None,
@@ -352,8 +358,19 @@ class Pipeline:
                     **trace,
                 )
             if status == "ok" and result is not None:
-                self._finalize_judged(event, ctx, result)
+                self._finalize_judged(event, ctx, result, decided_by=self._judge_name(run))
                 return f"{opp_id} {result.decision.value} · {result.reason_code}"
+            if down and fallback is not None:
+                # 요청 한도 초과·시간 초과·연결 실패는 바로 다시 불러도 같다. 대신할 규칙이 있으면 다시 시도하지 않는다.
+                # 명령줄(eval·scenarios)은 감싸지 않으므로 전처럼 한 번 더 시도한다
+                break
+
+        # 모델이 답하지 못했으면(오류) 키워드 규칙이 대신 판단한다.
+        # 답은 했는데 근거를 원문에서 찾지 못한 경우(unverified)는 대신하지 않고 「확인하지 못했어요」로 둔다
+        if status == "error" and fallback is not None:
+            done = self._judge_instead(event, ctx, fallback, n + 1)
+            if done:
+                return done
 
         failed = {
             "unverified": "판단 근거를 원문에서 확인하지 못했어요.",
@@ -367,11 +384,50 @@ class Pipeline:
                 decision=None,
                 reason=failed[status],
                 verified=0,
-                decided_by=self.judge.name,
+                decided_by=self._judge_name(None),
                 changes=changes,
             )
             self._supersede_drafts(opp_id)
         return f"{opp_id} 확인 불가 · {status}"
+
+    def _judge_name(self, run: Any) -> str:
+        """이 시도를 실제로 판단한 판정기. 하루 한도 감싸개(judge/limit.py)가 키워드 규칙에 넘긴 시도에는 instead 단계가 있다.
+        감싸개의 이름은 지금 한도 상태를 말하므로, 판단이 끝난 뒤에 읽으면 그사이 바뀐 상태를 적게 된다."""
+        steps = getattr(run, "steps", None) or []
+        if any(isinstance(x, dict) and x.get("type") == "instead" for x in steps):
+            return getattr(self.judge, "fallback", self.judge).name
+        return getattr(self.judge, "inner", self.judge).name
+
+    def _judge_instead(self, event: Event, ctx: JudgeContext, fallback: Any, n: int) -> Optional[str]:
+        """모델이 답하지 못한 공고를 키워드 규칙으로 판단한다. 근거 검증까지 통과해야 그 판단으로 확정한다."""
+        started = time.perf_counter()
+        run: Optional[JudgeRun] = None
+        try:
+            run = instead(fallback.judge(ctx, self.reader, []), "error")
+            result = run.result.model_copy(deep=True)
+            problems = verify(self.db, ctx, result)
+        except Exception as e:
+            run, result, problems = None, None, [f"{type(e).__name__}: {e}"]
+        with self.db.tx():
+            self.db.insert(
+                "attempts",
+                event_id=event.event_id,
+                opp_id=ctx.opp_id,
+                version=ctx.version,
+                profile_version=ctx.profile_version,
+                n=n,
+                judge=fallback.name,
+                ok=int(not problems),
+                errors=problems,
+                result=run.result.model_dump_json() if run else None,
+                elapsed_ms=int((time.perf_counter() - started) * 1000),
+                recorded_at=now_real(),
+                **(run.model_dump(exclude={"result"}) if run else {}),
+            )
+        if problems or result is None:
+            return None
+        self._finalize_judged(event, ctx, result, decided_by=fallback.name)
+        return f"{ctx.opp_id} {result.decision.value} · {result.reason_code} (키워드 규칙이 대신 판단)"
 
     # --- 결과 확정 ---------------------------------------------------------------
 
@@ -413,7 +469,7 @@ class Pipeline:
             if affects_state:
                 self._supersede_drafts(opp_id)
 
-    def _finalize_judged(self, event: Event, ctx: JudgeContext, r: JudgeResult) -> None:
+    def _finalize_judged(self, event: Event, ctx: JudgeContext, r: JudgeResult, decided_by: Optional[str] = None) -> None:
         prev = self.db.current_judgment(ctx.opp_id)
         draft = self.db.latest_draft(ctx.opp_id)
         declined = bool(draft and draft["status"] == "rejected")
@@ -430,7 +486,7 @@ class Pipeline:
                 evidence=[e.model_dump() for e in r.evidence],
                 next_action=r.next_action.model_dump(),
                 verified=1,
-                decided_by=self.judge.name,
+                decided_by=decided_by or self.judge.name,
                 changes=ctx.changes,
                 alert=self._alert(ctx, prev, r.decision, declined),
             )

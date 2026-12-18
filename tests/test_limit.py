@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from glint import __main__ as cli
-from glint.judge.limit import VISITOR, DailyLimit, with_daily_limit
+from glint.judge.limit import VISITOR, DailyLimit, service_error, with_daily_limit
 from glint.judge.stub import RuleStubJudge
 from glint.ledger import Ledger
 from glint.replay import DATASETS, build_seed, fingerprint, seed_matches
@@ -202,3 +202,124 @@ def test_screen_knows_whether_langsmith_tracing_is_on(tmp_path, monkeypatch):
     assert c.get("/api/state").json()["tracing"] is False  # 키가 없으면 올라가지 않는다
     monkeypatch.setenv("LANGSMITH_API_KEY", "lsv2_test")
     assert c.get("/api/state").json()["tracing"] is True
+
+
+# --- 모델이 답하지 못하면 키워드 규칙이 대신 판단한다 ---------------------------------------
+
+
+class ServiceDown(Exception):
+    """제공사의 요청 한도 초과처럼 상태 코드 429 를 단 오류."""
+
+    status_code = 429
+
+
+class DownModel(RuleStubJudge):
+    """부를 때마다 make() 가 만든 오류를 내는 모델 판정기. 실패하기 전에 모델 요청 1회를 보냈다고 적는다."""
+
+    name = "deep_agent"
+
+    def __init__(self, make):
+        super().__init__()
+        self.make, self.calls = make, 0
+
+    def judge(self, ctx, reader, feedback):
+        self.calls += 1
+        e = self.make()
+        e.judge_trace = {"model": "gemini-test", "steps": [{"type": "rules", "result": "pass"}, {"type": "model_request", "n": 1}]}
+        raise e
+
+
+def test_service_errors_are_told_apart_from_answer_problems():
+    class GoogleRateLimitError(Exception):
+        pass
+
+    class Wrapped(Exception):
+        pass
+
+    assert service_error(TimeoutError("응답 없음"))
+    assert service_error(ConnectionError("연결 끊김"))
+    assert service_error(ServiceDown("429 RESOURCE_EXHAUSTED"))
+    assert service_error(GoogleRateLimitError("요청 한도"))
+    try:
+        try:
+            raise ServiceDown("429")
+        except ServiceDown as cause:
+            raise Wrapped("감싼 오류") from cause
+    except Wrapped as e:
+        assert service_error(e)  # 감싼 예외는 원인까지 따라간다
+    # 판정기의 답 검사는 모델 서비스 오류가 아니다. 이런 오류는 전처럼 한 번 더 시도한다
+    assert not service_error(ValueError("구조화된 판정 결과가 없습니다"))
+    assert not service_error(RuntimeError("모델 요청 상한(8회)에 도달했습니다"))
+
+
+def test_model_pauses_after_a_service_error_and_comes_back():
+    now = [1000.0]
+    model, rules = DownModel(lambda: ServiceDown("429")), Rules()
+    j = DailyLimit(model, rules, limit=100, pause=120, clock=lambda: now[0])
+    with pytest.raises(ServiceDown):
+        j.judge(None, None, [])
+    assert j.usage() == {"used": 1, "limit": 100, "reached": False, "paused": 120} and j.name == "stub"
+    j.judge(None, None, [])
+    assert (model.calls, rules.calls) == (1, 1)  # 멈춘 동안은 모델을 부르지 않는다
+    now[0] += 121
+    assert "paused" not in j.usage() and j.name == "deep_agent"
+    with pytest.raises(ServiceDown):
+        j.judge(None, None, [])
+    assert model.calls == 2
+    # 답 검사 오류는 멈추지 않는다
+    j = DailyLimit(DownModel(lambda: ValueError("구조화된 판정 결과가 없습니다")), rules, limit=100, clock=lambda: now[0])
+    with pytest.raises(ValueError):
+        j.judge(None, None, [])
+    assert "paused" not in j.usage() and j.name == "deep_agent"
+
+
+def _play(tmp_path, monkeypatch, judge):
+    """첫 장부를 받은 뒤 처음부터 다시 받아 시연 예제를 모두 판단한다. 화면 상태를 돌려준다."""
+    from fastapi.testclient import TestClient
+
+    from glint import web
+
+    monkeypatch.setattr(web, "judge", judge)
+    monkeypatch.setattr(web, "SESSIONS", tmp_path)
+    monkeypatch.setattr(web, "_seeds", {})
+    c = TestClient(web.app)
+    c.get("/api/state")
+    c.post("/api/act", json={"action": "reset"})
+    return c.post("/api/act", json={"action": "play"}).json()["state"]
+
+
+def test_rules_judge_instead_when_the_model_service_is_down(tmp_path, monkeypatch):
+    model = DownModel(lambda: ServiceDown("Error calling model 'gemini-test' (RESOURCE_EXHAUSTED): 429 RESOURCE_EXHAUSTED"))
+    s = _play(tmp_path, monkeypatch, DailyLimit(model, RuleStubJudge(), limit=100, per_visitor=40))
+    assert model.calls == 1  # 첫 오류 뒤로는 다시 시도하지도, 다음 공고에서 부르지도 않는다
+    assert not [f for f in s["feed"] if f.get("code") == "FAILED"]  # 「확인하지 못했어요」가 없다
+    assert len(s["week"]) == 12 and s["judge"] == "stub" and s["limit"]["paused"] > 0
+    hows = [f["how"] for f in s["feed"] if f.get("how")]
+    first = [h for h in hows if len(h["tries"]) == 2]
+    assert len(first) == 1
+    failed, ruled = first[0]["tries"]
+    assert failed["judge"] == "deep_agent" and not failed["ok"] and failed["problem"] == "모델 제공사의 요청 한도에 걸렸어요"
+    assert ruled["judge"] == "stub" and ruled["ok"] and ruled["steps"] == [{"type": "instead", "why": "error"}]
+    rest = [h for h in hows if len(h["tries"]) == 1]
+    assert rest and all(h["tries"][0]["steps"] == [{"type": "instead", "why": "paused"}] for h in rest)
+
+
+def test_rules_judge_instead_after_the_model_fails_twice(tmp_path, monkeypatch):
+    model = DownModel(lambda: ValueError("구조화된 판정 결과가 없습니다"))
+    s = _play(tmp_path, monkeypatch, DailyLimit(model, RuleStubJudge(), limit=100, per_visitor=40))
+    assert not [f for f in s["feed"] if f.get("code") == "FAILED"] and "paused" not in s["limit"]
+    hows = [f["how"] for f in s["feed"] if f.get("how")]
+    assert hows and all([t["judge"] for t in h["tries"]] == ["deep_agent", "deep_agent", "stub"] for h in hows)
+    assert all(h["tries"][-1]["steps"] == [{"type": "instead", "why": "error"}] for h in hows)
+    assert model.calls == 2 * len(hows)  # 답 검사 오류는 전처럼 한 번 더 시도한 뒤 대신한다
+
+
+def test_screen_says_why_the_model_failed():
+    from glint import web
+
+    assert web._problem("GoogleRateLimitError: Error calling model 'x' (RESOURCE_EXHAUSTED): 429 RESOURCE_EXHAUSTED") == "모델 제공사의 요청 한도에 걸렸어요"
+    assert web._problem("TimeoutError: 모델 응답 없음") == "모델이 제시간에 답하지 않았어요"
+    assert web._problem("GoogleAuthenticationError: API key not valid") == "모델 키를 확인하지 못했어요"
+    assert web._problem("ChatGoogleGenerativeAIError: 503 UNAVAILABLE") == "모델 서버에 오류가 났어요"
+    assert web._problem("RuntimeError: 모델 요청 상한(8회)에 도달했습니다") == "모델 요청 상한(8회)에 도달했습니다"
+    assert web._problem("ValueError: 구조화된 판정 결과가 없습니다") == "구조화된 판정 결과가 없습니다"

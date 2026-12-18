@@ -5,6 +5,10 @@
 한 사람이 하루치를 다 쓰지 못하게 접속자마다 따로도 센다(GLINT_VISITOR_REQUESTS). 접속자는 화면 쪽이 VISITOR 에 적어 준다.
 접속자별 사용량은 메모리에만 두므로 서버를 다시 켜면 0부터 센다.
 
+모델 서비스 쪽 오류(요청 한도 초과·시간 초과·연결 실패·서버 오류·키 문제)가 나면 잠깐(PAUSE_SECONDS) 모델을 부르지 않고
+키워드 규칙이 판단한다. 시간 초과는 공고 하나에 GLINT_TIMEOUT(60초)씩 걸리므로, 계속 부르면 화면이 몇 분씩 멈춘다.
+키워드 규칙이 대신 판단한 시도에는 steps 에 {"type": "instead", "why": ...} 한 줄을 남겨 화면이 이유를 알 수 있게 한다.
+
 세는 단위는 판정기가 보고한 모델 요청(steps 의 model_request) 수다. 규칙만으로 끝난 판정은 0회로 센다.
 사용량은 파일에 적어 서버를 다시 켜도 이어지지만, Render 무료 서버처럼 잠들 때 디스크가 비는 곳에서는 깨어날 때 0부터 다시 센다.
 그래서 제공사 콘솔의 사용 한도도 함께 걸어 둔다.
@@ -13,16 +17,22 @@
 from __future__ import annotations
 
 import json
+import math
 import os
+import re
 import threading
+import time
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from . import JudgeRun
+
 KST = timezone(timedelta(hours=9))
 DEFAULT_REQUESTS = 200  # 판정 한 건에 보통 2회. 하루 공고 100건쯤
 DEFAULT_VISITOR_REQUESTS = 40  # 접속자 한 명. 시연 예제를 처음부터 끝까지 따라가면 30회쯤
+PAUSE_SECONDS = 120  # 모델 서비스 오류 뒤 이만큼은 모델을 부르지 않는다
 
 # 지금 판정을 부른 접속자(화면의 쿠키 값). 화면 밖(명령줄, 미리 판정)에서는 None 이라 접속자 한도를 세지 않는다
 VISITOR: ContextVar[Optional[str]] = ContextVar("glint_visitor", default=None)
@@ -30,6 +40,43 @@ VISITOR: ContextVar[Optional[str]] = ContextVar("glint_visitor", default=None)
 
 def _today() -> str:
     return datetime.now(KST).date().isoformat()
+
+
+# 모델 서비스 쪽 오류로 보는 HTTP 상태: 키·권한·모델 ID·시간 초과·요청 한도, 그리고 5xx
+_SERVICE_STATUS = {401, 403, 404, 408, 429}
+_SERVICE_NAME = re.compile(r"RateLimit|Timeout|Connect|Overloaded|Unavailable|ModelAPIError|ModelAuthenticationError|"
+                           r"ModelPermissionDeniedError|ModelNotFoundError|ServerError|InternalServer")
+
+
+def service_error(e: BaseException) -> bool:
+    """모델 서비스 쪽 오류(요청 한도 초과·시간 초과·연결 실패·서버 오류·키 문제)인가.
+
+    이런 오류는 바로 다시 불러도 같은 결과라 다시 시도하지 않는다. 판정기의 답 검사(구조화된 답 없음, 인용문 없음,
+    요청 상한)는 여기에 들지 않는다. 그런 오류는 근거 검증 실패와 같이 한 번 더 시도한다.
+    제공사 패키지를 불러오지 않고 예외 이름과 상태 코드로 가린다. 감싼 예외는 원인(__cause__)까지 따라간다.
+    """
+    seen: set[int] = set()
+    cur: Optional[BaseException] = e
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if isinstance(cur, (TimeoutError, ConnectionError)):
+            return True
+        if any(_SERVICE_NAME.search(c.__name__) for c in type(cur).__mro__):
+            return True
+        status = getattr(cur, "status_code", None)
+        if not isinstance(status, int) and type(cur).__module__.startswith("google"):
+            status = getattr(cur, "code", None)
+        if isinstance(status, int) and (status in _SERVICE_STATUS or 500 <= status < 600):
+            return True
+        cur = cur.__cause__ or cur.__context__
+    return False
+
+
+def instead(run: Any, why: str) -> Any:
+    """키워드 규칙이 모델 대신 판단한 결과에 그 이유를 남긴다. why: error | paused | limit | visitor."""
+    if isinstance(run, JudgeRun) and run.steps is None:
+        return run.model_copy(update={"steps": [{"type": "instead", "why": why}]})
+    return run
 
 
 def _requests(run: Any) -> int:
@@ -44,16 +91,17 @@ class DailyLimit:
     """판정기를 감싼다. 한도 안에서는 inner, 서버 한도나 지금 접속자의 한도를 넘으면 fallback 이 판단한다."""
 
     def __init__(self, inner: Any, fallback: Any, limit: int, path: Optional[Path] = None, today: Callable[[], str] = _today,
-                 per_visitor: Optional[int] = None):
+                 per_visitor: Optional[int] = None, pause: float = PAUSE_SECONDS, clock: Callable[[], float] = time.monotonic):
         self.inner, self.fallback, self.limit, self.path, self.today = inner, fallback, limit, path, today
-        self.per_visitor = per_visitor
+        self.per_visitor, self.pause, self.clock = per_visitor, pause, clock
+        self._paused_until = 0.0
         self._lock = threading.Lock()
         self._day, self._used = self._load()
         self._visitors: dict[str, int] = {}
 
     @property
     def name(self) -> str:
-        return self.fallback.name if self.reached or self.visitor_reached else self.inner.name
+        return self.fallback.name if self._why() else self.inner.name
 
     @property
     def reached(self) -> bool:
@@ -72,6 +120,15 @@ class DailyLimit:
             self._roll()
             return self._visitors.get(who, 0) >= self.per_visitor
 
+    @property
+    def paused(self) -> float:
+        """모델 서비스 오류 뒤 모델을 부르지 않는 남은 시간(초). 멈추지 않았으면 0."""
+        return max(0.0, self._paused_until - self.clock())
+
+    def _why(self) -> Optional[str]:
+        """지금 키워드 규칙이 대신 판단해야 하는 이유. 모델을 불러도 되면 None."""
+        return "limit" if self.reached else "visitor" if self.visitor_reached else "paused" if self.paused else None
+
     def usage(self) -> dict:
         with self._lock:
             self._roll()
@@ -80,15 +137,21 @@ class DailyLimit:
             if self.per_visitor is not None and who is not None:
                 mine = self._visitors.get(who, 0)
                 out["visitor"] = {"used": mine, "limit": self.per_visitor, "reached": mine >= self.per_visitor}
-            return out
+        left = self.paused
+        if left:
+            out["paused"] = math.ceil(left)
+        return out
 
     def judge(self, ctx: Any, reader: Any, feedback: list[str]) -> Any:
-        if self.reached or self.visitor_reached:
-            return self.fallback.judge(ctx, reader, feedback)
+        why = self._why()
+        if why:
+            return instead(self.fallback.judge(ctx, reader, feedback), why)
         try:
             run = self.inner.judge(ctx, reader, feedback)
         except Exception as e:  # 실패한 시도도 그때까지 보낸 요청만큼 비용이 든다
             self._add(_requests(getattr(e, "judge_trace", None) or {"steps": []}))
+            if service_error(e):
+                self._paused_until = self.clock() + self.pause
             raise
         self._add(_requests(run))
         return run

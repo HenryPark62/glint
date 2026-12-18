@@ -659,11 +659,21 @@ async function openNotice(f) {
 // Deep Agents 판정기는 규칙 확인 → 모델 요청 → 읽기 도구 → 답 순서로 단계를 남긴다. 임시 키워드 규칙은 단계를 남기지 않는다
 const TOOL = { read_notice: "공고 원문", get_profile: "내 프로필", get_history: "이전 기록", read_faq: "FAQ", read_reply: "주최 측 회신" };
 const JUDGE = { deep_agent: "Deep Agents", stub: "임시 키워드 규칙" };
+// 모델 대신 키워드 규칙이 판단한 이유(서버 judge/limit.py 의 instead). [판단 과정 옆 요약, 판단 과정 한 줄]
+const INSTEAD = {
+  error: ["모델이 답하지 못해 대신 판단", "Deep Agents가 답하지 못해 임시 키워드 규칙이 대신 판단했어요."],
+  paused: ["모델이 답하지 못해 대신 판단", "조금 전 모델 서비스에 오류가 나서, 잠시 임시 키워드 규칙이 대신 판단했어요."],
+  limit: ["요청 한도를 다 써서 대신 판단", "오늘 모델 요청 한도를 다 써서 임시 키워드 규칙이 대신 판단했어요."],
+  visitor: ["요청 한도를 다 써서 대신 판단", "이 브라우저에서 오늘 쓸 수 있는 모델 요청을 다 써서 임시 키워드 규칙이 대신 판단했어요."],
+};
+const insteadOf = (t) => t.steps?.find((s) => s.type === "instead");
 const howOpen = new Set(); // 펼쳐 둔 「판단 과정」. 화면을 다시 그려도 펼친 채로 둔다
 const thousands = (n) => n.toLocaleString("ko-KR");
 
 /** 판단 과정 버튼 옆의 짧은 요약 */
 function howSummary(h) {
+  const swap = insteadOf(h.tries.at(-1));
+  if (swap) return `${JUDGE.stub} · ${(INSTEAD[swap.why] || INSTEAD.error)[0]}`;
   if (h.requests) return `${JUDGE.deep_agent} · 모델 요청 ${h.requests}회`;
   // 규칙에서 끝난 판단(모델 요청 0회). 규칙을 통과했는데 모델을 부르기 전에 멈춘 경우는 판정기 이름만 쓴다
   const ruled = h.tries.at(-1).steps?.some((s) => s.type === "rules" && !["pass", "skipped_on_retry"].includes(s.result));
@@ -675,6 +685,8 @@ function howSummary(h) {
 function tryLines(t) {
   if (!t.steps) return [{ ico: "list", text: "임시 키워드 규칙으로 판단했어요. 모델은 부르지 않았어요." }];
   const out = [];
+  const swap = insteadOf(t);
+  if (swap) out.push({ ico: "list", text: (INSTEAD[swap.why] || INSTEAD.error)[1] });
   let asked = 0;
   for (const s of t.steps) {
     const last = out.at(-1);
@@ -729,7 +741,7 @@ function how(f) {
   const id = `how-${key.replace(/[^\w-]/g, "_")}`;
   const open = howOpen.has(key);
   const lines = h.tries.flatMap((t, i) => [
-    h.tries.length > 1 && el("li", { class: "try" }, `${i + 1}번째 시도${i ? " (다시 판단)" : ""}`),
+    h.tries.length > 1 && el("li", { class: "try" }, `${i + 1}번째 시도${!i ? "" : insteadOf(t) ? " (키워드 규칙이 대신)" : " (다시 판단)"}`),
     ...tryLines(t).map((x) => el("li", { class: x.bad ? "bad" : "" },
       el("span", { class: "step-ic", "aria-hidden": "true" }, icon(x.ico)),
       x.run ? runLine(x.run) : el("span", {}, x.read ? `자료 읽기: ${x.read.join(" · ")}` : x.text))),
@@ -844,6 +856,8 @@ function renderBar() {
     : r.waiting_reply ? "문의 메일을 보내면 주최 측 회신이 도착해요." : "준비한 소식을 모두 받았어요.";
   const limited = S.limit?.reached ? ` 오늘 모델 요청 한도(${S.limit.limit}회)를 다 써서 지금은 AI 대신 임시 키워드 규칙으로 판단해요.`
     : S.limit?.visitor?.reached ? ` 이 브라우저에서 오늘 쓸 수 있는 모델 요청(${S.limit.visitor.limit}회)을 다 써서 지금은 AI 대신 임시 키워드 규칙으로 판단해요.`
+    // 모델 서비스 오류(요청 한도 초과·시간 초과·연결 실패) 뒤에는 서버가 잠깐 모델을 부르지 않는다(judge/limit.py 의 PAUSE_SECONDS)
+    : S.limit?.paused ? ` 조금 전 모델 서비스에 오류가 나서, ${Math.max(1, Math.ceil(S.limit.paused / 60))}분쯤 임시 키워드 규칙이 대신 판단해요.`
     // 미리 판정해 둔 장부가 없으면 서버가 첫 장부를 키워드 규칙으로 채운다. 새로 판단하는 공고부터 모델이 판단한다
     : S.judge !== "stub" && S.seed_judge === "stub" ? " 처음 받아 둔 공고는 임시 키워드 규칙이 미리 판단했어요. 새로 판단하는 공고부터 Deep Agents가 판단해요." : "";
   // 시연 예제와 실제 공고를 바꿔 본다. 실제 공고는 아직 임시 키워드 규칙이 판단하므로 바꿀 때 알려 준다

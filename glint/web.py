@@ -274,9 +274,28 @@ def state(db: Ledger) -> dict:
 _SECRET = re.compile(r"(AIza[0-9A-Za-z_\-]{20,}|sk-[A-Za-z0-9_\-]{16,}|lsv2_[A-Za-z0-9_]{16,}|(?:key|token)=[^&\s]+)", re.I)
 
 
+# 모델 서비스 쪽 오류(제공사 패키지의 예외)는 영어 원문 대신 이 말로 보여 준다. 위에서부터 처음 맞는 것
+_SERVICE_CLASS = re.compile(r"Google|Anthropic|Model\w*Error|API\w*Error|RateLimit|Timeout|Connect|ServerError|Overloaded|Unavailable")
+# 예외 이름이 낯설어도 제공사의 오류 문구가 있으면 모델 서비스 오류로 본다
+_SERVICE_HINT = re.compile(r"Error calling model|RESOURCE_EXHAUSTED|UNAVAILABLE|DEADLINE_EXCEEDED|UNAUTHENTICATED|PERMISSION_DENIED")
+_SERVICE_TEXT = [
+    (re.compile(r"ContextOverflow|token limit|maximum number of tokens", re.I), "공고가 너무 길어 모델이 읽지 못했어요"),
+    (re.compile(r"Refusal", re.I), "모델이 답하지 않겠다고 했어요"),
+    (re.compile(r"RateLimit|RESOURCE_EXHAUSTED|\b429\b|quota", re.I), "모델 제공사의 요청 한도에 걸렸어요"),
+    (re.compile(r"Timeout|timed out|DEADLINE_EXCEEDED|\b408\b", re.I), "모델이 제시간에 답하지 않았어요"),
+    (re.compile(r"Authentication|PermissionDenied|UNAUTHENTICATED|PERMISSION_DENIED|API key|\b40[13]\b", re.I), "모델 키를 확인하지 못했어요"),
+    (re.compile(r"NotFound|NOT_FOUND|\b404\b", re.I), "모델 ID를 찾지 못했어요"),
+    (re.compile(r"Connect", re.I), "모델 서버에 연결하지 못했어요"),
+]
+
+
 def _problem(text: Any) -> str:
     # 판정기 예외는 「RuntimeError: 모델 요청 상한…」처럼 저장된다. 화면에는 뒤의 설명만 쓴다
-    text = re.sub(r"^[A-Za-z_][\w.]*(?:Error|Exception|Timeout\w*): ", "", _SECRET.sub("•••", str(text)))
+    text = _SECRET.sub("•••", str(text))
+    name = re.match(r"^([A-Za-z_][\w.]*): ", text)
+    if name and (_SERVICE_CLASS.search(name.group(1)) or _SERVICE_HINT.search(text)):
+        return next((say for rx, say in _SERVICE_TEXT if rx.search(text)), "모델 서버에 오류가 났어요")
+    text = re.sub(r"^[A-Za-z_][\w.]*(?:Error|Exception|Timeout\w*): ", "", text)
     return text if len(text) <= 160 else text[:159] + "…"
 
 
@@ -293,6 +312,9 @@ def _step_view(s: Any) -> dict:
         return view if view["ok"] else {**view, "refused": _problem(s.get("refused") or "")}
     if kind == "answer":
         return {"type": "answer", "decision": s.get("decision"), "reason_code": s.get("reason_code")}
+    if kind == "instead":  # 모델 대신 키워드 규칙이 판단했다(judge/limit.py 의 instead). why: error | paused | limit | visitor
+        why = s.get("why")
+        return {"type": "instead", "why": why if why in ("error", "paused", "limit", "visitor") else "error"}
     return {"type": "other"}
 
 
