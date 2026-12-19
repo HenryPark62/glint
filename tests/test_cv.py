@@ -50,6 +50,31 @@ def test_other_cv_shapes():
     assert [done["lines"][e["line"]] for e in done["experiences"]] == ["2024 디지털 헬스케어 해커톤 대상"]
 
 
+def test_phone_numbers_with_the_country_code_are_removed():
+    for phone in ("+82 10-1234-5678", "+82-10-1234-5678", "+821012345678", "+82 (0)10-1234-5678", "+82 010-1234-5678", "Tel. 82-10-1234-5678"):
+        found = cv.read(f"Experience\n2025 AI hackathon team lead\nglimy@example.com | {phone}", TODAY)
+        assert not any("1234" in x for x in found["lines"]), phone
+    # 기간, 학점, 학번, 상금은 전화번호가 아니다
+    kept = ["2025.03.02 ~ 2025.12.20 데이터 분석 동아리", "학점 3.82 / 4.5", "학번 2021-12345", "상금 1,000,000원, 참가팀 182팀"]
+    assert all(x in cv.read("경험\n" + "\n".join(kept), TODAY)["lines"] for x in kept)
+
+
+def test_english_labels_and_table_cvs_keep_no_personal_lines():
+    found = cv.read("Glimy Kim\nAddress: 12 Gasang-ro, Seoul\nPhone: 010-1234-5678\nDate of Birth: 2002-05-14\nDOB: 2002.05.14\n"
+                    "Education\nGasang University\nExperience\nTelecom data project, team lead\n2025 AI hackathon team lead", TODAY)
+    assert found["lines"] == ["Education", "Gasang University", "Experience", "Telecom data project, team lead", "2025 AI hackathon team lead"]
+    assert values(found)["age"] == 24
+    # 표의 머리글 줄과 값 줄이 따로 빠진 PDF: 값 줄도 지우고, 만 나이와 시·도만 읽는다
+    table = cv.read("이력서\n성명 생년월일 연락처\n김글리 2002. 05. 14. 010-0000-0000\n주소\n서울특별시 가상구 가상로 12\n"
+                    "학력\n가상대학교 산업공학과 재학 (2027.02 졸업 예정)\n경험\n2025.07 교내 AI 해커톤 참가 (팀장)", TODAY)
+    assert not any(w in x for x in table["lines"] for w in ("김글리", "2002", "가상로", "서울"))
+    assert (values(table)["age"], values(table)["residence"], values(table)["major"]) == (24, "서울", "산업공학")
+    assert table["lines"][-1] == "2025.07 교내 AI 해커톤 참가 (팀장)"
+    # 머리말과 값이 한 줄에 여럿 있는 표: 이름 칸으로 시작해도 생년월일에서 만 나이를 읽는다
+    row = cv.read("이 력 서\n성명 김글리 생년월일 2002. 05. 14.\n주소 서울특별시 가상구\n학력 사항\n가상대학교 산업공학과 재학", TODAY)
+    assert (values(row)["age"], values(row)["residence"]) == (24, "서울") and row["hidden"] == 2
+
+
 def test_fit_pairs_cv_lines_with_notice_lines():
     found = cv.read(SAMPLE, TODAY)
     raw = "2027 캠퍼스 AI 해커톤\n주최: 가상대학교 SW중심대학사업단\n지원 자격: 국내 대학(원)생\n신청 방법: 웹에서 접수"

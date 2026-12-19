@@ -56,13 +56,21 @@ REGION = {
 }
 
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-_PHONE = re.compile(r"(?<!\d)(?:\+82[-.\s]?)?0\d{1,2}[-.\s)]{0,2}\d{3,4}[-.\s]?\d{4}(?!\d)")
+# 010-1234-5678, (010) 1234-5678, 02-123-4567, 그리고 국가번호를 붙인 +82 10-1234-5678, +82 (0)10…, 82-10-…
+_PHONE = re.compile(
+    r"(?<!\d)(?:(?:\+|00)\s?82[-.\s]?(?:\(0\)[-.\s]?)?0?|(?<![\w.\-])82[-.\s]0?|0)\d{1,2}[-.\s)]{0,2}\d{3,4}[-.\s]?\d{4}(?!\d)"
+)
 _RRN = re.compile(r"(?<!\d)\d{6}\s?-\s?[1-8]\d{6}(?!\d)")
 _URL = re.compile(r"(?:https?://|www\.)\S+|\b(?:github|linkedin|instagram|notion)\.(?:com|so|io)/\S*", re.I)
-_PERSONAL = re.compile(
-    r"^\W*(?:이\s*름|성\s*명|name|생\s*년\s*월\s*일|생일|출생|나이|주\s*소|거주지|연락처|전화|휴대\s*폰|핸드폰|h\.?\s?p|e-?mail|이메일|메일|성별)\s*[:：)\]]?",
-    re.I,
+# 개인 정보 머리말. 영어 머리말은 낱말 끝까지 맞아야 한다(「Telecom」, 「Named」 같은 줄은 지우지 않는다)
+_LABEL = (
+    r"(?:이\s*름|성\s*명|생\s*년\s*월\s*일|생일|출생|나이|주\s*소|거주지|연락처|전화(?:\s*번호)?|휴대\s*폰|핸드폰|이메일|메일|성별"
+    r"|(?:name|e-?mail|address|phone|mobile|tel|cell|date\s*of\s*birth|birth\s*date|birthday|dob|d\.o\.b\.?|h\.?\s?p)(?![a-z]))"
 )
+_PERSONAL = re.compile(rf"^\W*{_LABEL}\s*[:：)\]]?", re.I)
+_LABELS_ANYWHERE = re.compile(_LABEL, re.I)
+_BIRTH_LABEL = re.compile(r"(생\s*년\s*월\s*일|생일|출생|나이|birth|dob|d\.o\.b)", re.I)
+_ADDRESS_LABEL = re.compile(r"(주\s*소|거주지|address)", re.I)
 _BIRTH = re.compile(r"((?:19|20)\d{2})\s*[.\-/년]\s*(\d{1,2})\s*[.\-/월]\s*(\d{1,2})")
 _BIRTH_YEAR = re.compile(r"((?:19|20)\d{2})\s*년생")
 _YM = re.compile(r"((?:19|20)\d{2})\s*[.\-/년]\s*(\d{1,2})(?!\d)")
@@ -111,6 +119,24 @@ def _age(y: int, m: int, d: int, today: date) -> Optional[int]:
     return age if 1 <= age <= 120 else None
 
 
+def _labels_only(line: str) -> bool:
+    """표의 머리글 줄인가(예: 「성명 생년월일 연락처」, 「주소」). 이런 줄 다음 줄에 값이 온다."""
+    return bool(_LABELS_ANYWHERE.search(line)) and not re.sub(r"[\W_]", "", _LABELS_ANYWHERE.sub("", line))
+
+
+def _personal_values(labels: str, values: str, today: date) -> tuple[Optional[int], Optional[str]]:
+    """개인 정보 줄에서 만 나이와 시·도만 읽는다. labels 는 머리말이 있는 줄, values 는 값이 있는 줄(같은 줄일 수 있다)."""
+    age: Optional[int] = None
+    if _BIRTH_LABEL.search(labels):
+        if (b := _BIRTH.search(values)) is not None:
+            age = _age(int(b[1]), int(b[2]), int(b[3]), today)
+        elif (y := _BIRTH_YEAR.search(values)) is not None:
+            age = today.year - int(y[1])
+        elif (n := re.search(r"만\s*(\d{1,3})\s*세", values)) is not None:
+            age = int(n[1])
+    return age, (_region(values) if _ADDRESS_LABEL.search(labels) else None)
+
+
 def _region(text: str) -> Optional[str]:
     for word, region in REGION.items():
         if word in text:
@@ -133,19 +159,21 @@ def read(text: str, today: date) -> dict:
     residence: Optional[str] = None
     raw = [_BULLET.sub("", x).strip() for x in text.split("\n")]
     raw = [x for x in raw if x]
+    header: Optional[str] = None  # 바로 앞 줄이 표의 머리글 줄이면 그 줄
     for i, line in enumerate(raw[:MAX_LINES]):
+        # 지우기 전에 만 나이와 시·도만 읽는다. 생년월일과 주소 자체는 남기지 않는다
+        if header is not None and not _HEADING.match(line):
+            # 표에서 머리글 줄과 값 줄이 따로 빠진 경우: 「성명 생년월일 연락처」 다음의 「김글리 2002. 05. 14. 010-…」
+            a, r = _personal_values(header, line, today)
+            age, residence, header = age or a, residence or r, None
+            hidden += 1
+            continue
+        header = None
         if _PERSONAL.match(line):
-            # 지우기 전에 만 나이와 시·도만 읽는다. 생년월일과 주소 자체는 남기지 않는다
-            if re.match(r"^\W*(생\s*년\s*월\s*일|생일|출생|나이)", line):
-                b = _BIRTH.search(line)
-                if b:
-                    age = age or _age(int(b[1]), int(b[2]), int(b[3]), today)
-                elif (y := _BIRTH_YEAR.search(line)) is not None:
-                    age = age or today.year - int(y[1])
-                elif (n := re.search(r"만\s*(\d{1,3})\s*세", line)) is not None:
-                    age = age or int(n[1])
-            elif re.match(r"^\W*(주\s*소|거주지)", line):
-                residence = residence or _region(line)
+            a, r = _personal_values(line, line, today)
+            age, residence = age or a, residence or r
+            if _labels_only(line):
+                header = line
             hidden += 1
             continue
         # 맨 앞의 이름만 있는 줄(예: 「홍길동」, 「홍길동 (Hong Gildong)」)
