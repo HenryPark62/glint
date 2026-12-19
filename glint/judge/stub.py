@@ -13,7 +13,7 @@ from typing import Optional
 
 from ..ics import deadline_time
 from ..ledger import LedgerReader
-from ..normalize import ELIGIBILITY, NEGATIVE
+from ..normalize import ELIGIBILITY, NEGATIVE, ro
 from ..schema import (
     ChecklistItem,
     Decision,
@@ -457,7 +457,7 @@ class RuleStubJudge:
         if p.expected_graduation:
             y, m = p.expected_graduation.split("-")
             me += f"이며 {y}년 {int(m)}월 졸업 예정"
-        quote = f"공고에는 「{elig[0]['text']}」로 안내되어 있습니다. " if elig else "공고에서 지원 자격을 찾지 못했습니다. "
+        quote = f"공고에는 「{elig[0]['text']}」{ro(elig[0]['text'])} 안내되어 있습니다. " if elig else "공고에서 지원 자격을 찾지 못했습니다. "
         when = ""
         if period:
             a, b = period.start, period.end

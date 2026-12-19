@@ -24,6 +24,18 @@ def squash(text: str) -> str:
     return re.sub(r"\s+", "", unicodedata.normalize("NFKC", text))
 
 
+# 숫자와 영어는 읽는 소리로 받침을 가린다: 0(영) 3(삼) 6(육), m · n 으로 끝나면 「으로」
+_RO_FINAL = set("036mn")
+
+
+def ro(text: str) -> str:
+    """text 뒤에 붙는 조사 「로」 또는 「으로」. 받침이 없거나 ㄹ 받침이면 「로」다. 끝의 괄호와 문장 부호는 건너뛴다."""
+    last = re.sub(r"[\W_]+$", "", text)[-1:].lower()
+    if "가" <= last <= "힣":
+        return "로" if (ord(last) - 0xAC00) % 28 in (0, 8) else "으로"
+    return "으로" if last in _RO_FINAL else "로"
+
+
 # 마침표 뒤 공백에서 문장을 나누되, 숫자 뒤 마침표(2026. 12. 28.)에서는 나누지 않는다.
 _SENTENCE_END = re.compile(r"(?<=[^\d\s][.!?])\s+")
 
@@ -139,12 +151,23 @@ def extract_location(spans: list[Span]) -> Optional[str]:
     return None
 
 
+# 주최를 적은 줄의 머리말. 공고마다 「주최:」, 「주최기관:」, 「■ 주최 :」, 「1. 주최/주관:」, 「[주최] …」로 다르게 적고,
+# 모델이 옮겨 적은 표와 웹에서 복사한 표는 「주최 | …」나 탭으로 나뉜다. 나누는 표시가 없는 줄(「주최 측에 문의」)은 읽지 않는다
+_HOST_LABEL = re.compile(
+    r"\s*(?:[^\w\s\[【(<]+\s*|(?:\d{1,2}|[가-하])[.)]\s*)?"
+    r"(?:(?P<open>[\[【(<])\s*)?"
+    r"(?:주\s*최(?:\s*(?:[·ㆍ/,&]|및)\s*주\s*관)?(?:\s*(?:기관|사))?|host(?:ed by)?)\s*"
+    r"(?(open)[\]】)>]\s*[:：|]?|(?:[:：|]|\t))\s*(?P<host>[^|]+)",
+    re.I,
+)
+
+
 def extract_host(spans: list[Span]) -> Optional[str]:
     """「주최: …」 줄에서 주최 기관. 붙여 넣은 글과 PDF 는 주최를 따로 받지 않아 원문에서 찾는다."""
     for s in spans:
-        m = re.match(r"\s*(?:주최(?:\s*[·/]\s*주관)?|주최사|주최 기관|host(?:ed by)?)\s*[:：]\s*(.+)", s.text, re.I)
-        if m and m[1].strip():
-            return m[1].strip()[:60]
+        m = _HOST_LABEL.match(s.text)
+        if m and m["host"].strip():
+            return m["host"].strip()[:60]
     return None
 
 

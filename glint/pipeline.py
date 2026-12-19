@@ -11,7 +11,7 @@ from .dedup import activity_key, announces_change, detect_changes, match_activit
 from .judge import Judge, JudgeRun
 from .judge.limit import instead, service_error
 from .ledger import Ledger, LedgerReader, now_real
-from .normalize import MAX_RAW_CHARS, clean_text, extract_deadline, extract_host, extract_location, extract_period, make_spans
+from .normalize import MAX_RAW_CHARS, clean_text, extract_deadline, extract_host, extract_location, extract_period, make_spans, ro
 from .schema import (
     ARRIVAL_TYPES,
     Decision,
@@ -110,7 +110,7 @@ class Pipeline:
             n = self.db.notice(opp_id)
             if activity_key(arrival["title"], n.host).name != activity_key(n.title, n.host).name:
                 reason = (
-                    f"제목은 「{arrival['title']}」로 달랐지만 주최와 마감일이 같은 활동이에요. "
+                    f"제목은 「{arrival['title']}」{ro(arrival['title'])} 달랐지만 주최와 마감일이 같은 활동이에요. "
                     f"바뀐 내용이 없어 다시 알리지 않았어요 (경로: {arrival['source']})."
                 )
         elif match == "deadline_conflict":

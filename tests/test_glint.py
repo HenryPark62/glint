@@ -10,7 +10,7 @@ from glint.evaluate import check_data, evaluate
 from glint.judge import JudgeRun
 from glint.judge.stub import RuleStubJudge, mentions
 from glint.ledger import Ledger, LedgerReader
-from glint.normalize import clean_text, extract_deadline, extract_period, make_spans
+from glint.normalize import clean_text, extract_deadline, extract_host, extract_period, make_spans, ro
 from glint.pipeline import MAX_ATTEMPTS, NotReady
 from glint.replay import DATASETS, FIELD_EVENTS, FIELD_PROFILE, MALANXIN_EVENTS, SAMPLE_EVENTS, SAMPLE_PROFILE, Replayer, load_events, load_profile
 from glint.scenarios import run_followups, run_scenarios
@@ -193,7 +193,7 @@ def test_same_activity_with_different_titles_is_one_card(make):
     for eid in ("D11링", "D11위"):
         assert (judgment(r, eid)["reason_code"], judgment(r, eid)["affects_state"]) == ("duplicate", 0)
     # 활동명이 정리하고도 다르면 왜 같은 활동으로 봤는지 밝힌다. 상금 꼬리표만 붙은 제목은 원래 같은 이름이다
-    assert "제목은 「봄날엔 [봄날엔, Ai런 맛 어때?] 공모전」로 달랐지만 주최와 마감일이 같은 활동" in judgment(r, "D11링")["reason"]
+    assert "제목은 「봄날엔 [봄날엔, Ai런 맛 어때?] 공모전」으로 달랐지만 주최와 마감일이 같은 활동" in judgment(r, "D11링")["reason"]
     assert judgment(r, "D11위")["reason"].startswith("이미 받은 공고와 같은 활동")
 
 
@@ -679,3 +679,58 @@ def test_keyword_judge_only_silences_a_fully_blocked_schedule(make, busy, region
     play_all(r)
     j = judgment(r, "A")
     assert (j["decision"], j["reason_code"]) == (decision, code), j["reason"]
+
+
+# --- 붙여 넣은 글의 주최와 조사 ---------------------------------------------------
+# 마란신 님이 배포 주소에서 찾은 것(12/19): 주최와 마감일이 같고 제목만 다른 글이 따로 남음, 문의 메일의 「…대학원생」로
+
+
+@pytest.mark.parametrize("line", [
+    "주최: 가상데이터재단", "주최 : 가상데이터재단", "주최기관: 가상데이터재단", "주최 기관: 가상데이터재단", "주최/주관: 가상데이터재단",
+    "주최 및 주관 : 가상데이터재단", "■ 주최: 가상데이터재단", "- 주최: 가상데이터재단", "1. 주최: 가상데이터재단", "가. 주최: 가상데이터재단",
+    "[주최] 가상데이터재단", "【주최/주관】 가상데이터재단", "주 최: 가상데이터재단", "주최 | 가상데이터재단 | 주관 | 가상협회", "주최\t가상데이터재단",
+])
+def test_host_is_read_from_common_labels(line):
+    assert extract_host(make_spans(f"공모전 안내\n{line}\n마감: 1월 15일")) == "가상데이터재단"
+
+
+@pytest.mark.parametrize("line", [
+    "주최 측에 문의해 주세요: 02-000-0000", "자세한 일정은 주최 측 사정에 따라 바뀔 수 있습니다.", "주 최대 3회: 온라인", "주최:", "주관: 가상협회",
+    "주최사의 결정에 따릅니다",
+])
+def test_other_lines_are_not_read_as_the_host(line):
+    assert extract_host(make_spans(f"공모전 안내\n{line}")) is None
+
+
+PASTED = ("참가 자격: 공고일 기준 국내 대학 재학생\n대회 기간: 2027년 3월 2일 ~ 4월 30일\n"
+          "모집 기간: 2026년 12월 14일 ~ 2027년 1월 15일\n제출 서류: 참가 신청서")
+
+
+@pytest.mark.parametrize("title, host_line, match", [
+    ("가상데이터재단 캠퍼스 데이터 공모전", "■ 주최기관: 가상데이터재단", "duplicate"),
+    ("2027 데이터 챌린지 참가자 모집", "[주최] 가상데이터재단", "duplicate"),
+    ("가상데이터재단 캠퍼스 데이터 공모전", "", "new"),  # 주최를 모르면 합치지 않는다
+    ("가상데이터재단 캠퍼스 데이터 공모전", "주최: 다른재단", "new"),
+    ("전국 대학생 데이터 분석 경진대회", "주최: 가상데이터재단", "new"),  # 같은 주최의 다른 대회일 수 있다
+])
+def test_pasted_notice_with_another_title(make, title, host_line, match):
+    """주최와 마감일이 같고 제목의 고유한 낱말이 충분히 겹치면 한 카드로 묶고, 하나라도 모자라면 따로 둔다."""
+    r = make()
+    play_all(r)
+    r.pipeline.add_to_inbox(NoticePayload(title=title, raw_text=f"{host_line}\n{PASTED}", source="수신함"))
+    assert r.db.one("SELECT match FROM arrivals ORDER BY rowid DESC LIMIT 1")["match"] == match
+
+
+@pytest.mark.parametrize("text, particle", [
+    ("지원 자격: 전국 대학생 및 대학원생", "으로"), ("국내 대학교 재학생을 대상으로 합니다.", "로"), ("대학생 누구나", "로"),
+    ("국내 대학생 (졸업 예정자 포함)", "으로"), ("서울", "로"), ("부산", "으로"), ("12월 28일", "로"), ("만 30", "으로"), ("2027", "로"), ("", "로"),
+])
+def test_particle_follows_the_last_sound(text, particle):
+    assert ro(text) == particle
+
+
+def test_inquiry_draft_uses_the_right_particle(make):
+    r = make([notice_event("P1", elig="지원 자격: 전국 대학생 및 대학원생")], status="휴학")
+    play_all(r)
+    body = r.db.one("SELECT body FROM drafts")["body"]
+    assert "「지원 자격: 전국 대학생 및 대학원생」으로 안내되어 있습니다" in body

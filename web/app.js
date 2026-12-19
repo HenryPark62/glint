@@ -83,6 +83,12 @@ let byFit = (() => { try { return localStorage.getItem(SORT_KEY) === "fit"; } ca
 const day = (iso) => `${+iso.slice(5, 7)}월 ${+iso.slice(8, 10)}일`;
 const weekday = (iso) => "일월화수목금토"[new Date(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)).getDay()];
 const readable = (text) => String(text ?? "").replace(/\d{4}-\d{2}-\d{2}/g, day);
+/** 받침에 맞는 조사. 끝이 한글이 아니면 받침이 없는 것으로 본다. 「로」는 ㄹ 받침 뒤에도 쓴다 */
+const batchim = (text) => {
+  const code = String(text).replace(/[^\p{L}\p{N}]+$/u, "").slice(-1).charCodeAt(0) - 0xac00;
+  return code >= 0 && code < 11172 ? code % 28 : 0;
+};
+const ro = (text) => `${text}${[0, 8].includes(batchim(text)) ? "로" : "으로"}`;
 const month = (ym) => (ym ? `${ym.slice(0, 4)}년 ${+ym.slice(5)}월` : "미정");
 const period = ({ start, end }) => `${start.slice(0, 4)}년 ${day(start)} ~ ${end.slice(0, 4) === start.slice(0, 4) ? "" : `${end.slice(0, 4)}년 `}${day(end)}`;
 const dateOf = (iso) => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10));
@@ -276,7 +282,7 @@ const approveMail = (c, values) => async () => {
 // 다른 게시처가 다르게 적은 마감일은 '바뀌었다'가 아니라 아래 deadlineNotes 로 알린다
 const changed = (c) => Object.entries(c.changes)
   .filter(([k, v]) => v.old && k !== "eligibility" && !v.other_source)
-  .map(([k, v]) => `${MOVED[k]} ${readable(v.old)}에서 ${readable(v.new)}로 바뀌었어요.`);
+  .map(([k, v]) => `${MOVED[k]} ${readable(v.old)}에서 ${ro(readable(v.new))} 바뀌었어요.`);
 // 장부의 경로 이름 중 화면에 그대로 쓰기 어색한 것
 const sourceName = (s) => ({ 수신함: "붙여 넣은 글" })[s] || s;
 const deadlineNotes = (c) => (c.deadline_notes || []).map((d) =>
@@ -1006,7 +1012,7 @@ function missedSheet(c, s) {
   };
   sheet("form missed", el("form", { class: "composer", onsubmit },
     el("h2", { id: "sheet-title" }, "이건 알려 줬어야 해요"),
-    el("p", {}, `「${plainTitle(s.title)}」을 알림으로 옮길게요. Glimy가 알리지 않은 이유: ${readable(s.reason)}`),
+    el("p", {}, `「${plainTitle(s.title)}」${batchim(plainTitle(s.title)) ? "을" : "를"} 알림으로 옮길게요. Glimy가 알리지 않은 이유: ${readable(s.reason)}`),
     el("fieldset", {}, el("legend", {}, "어떤 점이 달랐나요?"),
       el("div", { class: "picks" }, Object.entries(MISSED).map(([v, label]) =>
         el("label", {}, el("input", { type: "radio", name: "missed-why", value: v, checked: v === pick }), el("span", {}, label))))),
