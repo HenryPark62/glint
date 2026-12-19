@@ -165,11 +165,11 @@ function progress(st, full = false) {
 // --- 서버와 주고받기 ----------------------------------------------------------------
 
 async function request(path, body) {
-  // PDF 파일은 JSON 으로 감싸지 않고 그대로 보낸다
+  // PDF 와 사진 파일은 JSON 으로 감싸지 않고 그대로 보낸다. 파일 종류는 서버가 앞부분을 보고 다시 가린다
   const file = body instanceof Blob;
   const r = await fetch(path, body && {
     method: "POST",
-    headers: { "content-type": file ? "application/pdf" : "application/json" },
+    headers: { "content-type": file ? body.type || "application/octet-stream" : "application/json" },
     body: file ? body : JSON.stringify(body),
   });
   const data = await r.json().catch(() => ({}));
@@ -1030,9 +1030,9 @@ async function silentDetail(s) {
 }
 
 /** 신청 페이지 주소가 없는 공고의 신청 안내. 시연 예제는 지어낸 공고라 신청 페이지가 없다고 밝히고 실제 공고로 이끈다.
- *  붙여 넣은 글과 PDF 는 원문에서 신청 방법이 적힌 줄을 모아 보여 준다. */
+ *  붙여 넣은 글, PDF, 사진은 원문에서 신청 방법이 적힌 줄을 모아 보여 준다. */
 function applyGuide(c) {
-  const from = { 수신함: "붙여 넣은 공고라", "PDF 파일": "PDF로 올린 공고라" }[c.source];
+  const from = { 수신함: "붙여 넣은 공고라", "PDF 파일": "PDF로 올린 공고라", "스캔한 PDF": "스캔한 PDF로 올린 공고라", "포스터 사진": "사진으로 올린 공고라" }[c.source];
   const demo = !from && S.dataset === "sample";
   const real = demo && Object.keys(S.datasets).find((k) => k !== S.dataset);
   const how = demo ? [] : c.original.map((s) => s.text).join("").split("\n").map((l) => l.trim())
@@ -1097,17 +1097,18 @@ function sentView(c) {
     el("div", { class: "row" }, button("원문과 근거", () => detail(c), "solid")));
 }
 
-// --- 공고 넣기: 붙여 넣은 글과 PDF ----------------------------------------------------
-// 넓은 화면은 머리말의 「공고 넣기」, 휴대폰은 활동 기록 칸 맨 위의 같은 버튼으로 연다. PDF 는 화면 어디에 끌어다 놓아도 된다.
+// --- 공고 넣기: 붙여 넣은 글, PDF, 포스터 사진 ------------------------------------------
+// 넓은 화면은 머리말의 「공고 넣기」, 휴대폰은 활동 기록 칸 맨 위의 같은 버튼으로 연다. PDF 와 사진은 화면 어디에 끌어다 놓아도 된다.
+// 글자가 든 PDF 는 서버가 모델 없이 읽고, 스캔한 PDF 와 사진은 AI 모델이 글자를 읽는다(서버가 S.reads_scans 로 알려 준다).
 
 function composer() {
   const text = el("textarea", {
     id: "paste", rows: "8", maxlength: "20000", required: true,
-    placeholder: "단톡방 글이나 메일로 받은 공고를 그대로 붙여 넣어 주세요. PDF 파일은 여기에 끌어다 놓아도 돼요",
+    placeholder: "단톡방 글이나 메일로 받은 공고를 그대로 붙여 넣어 주세요. PDF나 포스터 사진은 여기에 끌어다 놓아도 돼요",
     oninput: () => { pasted = text.value; },
   });
   text.value = pasted;
-  const file = el("input", { type: "file", id: "pdf", accept: "application/pdf,.pdf", hidden: true, onchange: () => { sendPdf(file.files[0]); file.value = ""; } });
+  const file = el("input", { type: "file", id: "pdf", accept: NOTICE_FILES, hidden: true, onchange: () => { sendPdf(file.files[0]); file.value = ""; } });
   const onsubmit = async (e) => {
     e.preventDefault();
     const value = text.value.trim();
@@ -1122,31 +1123,36 @@ function composer() {
   };
   sheet("form add", el("form", { id: "composer", class: "composer", onsubmit },
     el("h2", { id: "sheet-title" }, "공고 넣기"),
-    el("p", {}, "단톡방 글, 메일, PDF 공고문을 넣으면 지원할 수 있는지 판단해요."),
+    el("p", {}, "단톡방 글, 메일, PDF 공고문, 포스터 사진을 넣으면 지원할 수 있는지 판단해요."),
     el("label", { for: "paste" }, "공고 확인 맡기기"),
     text,
     file,
     el("div", { class: "row" },
       el("button", { type: "submit", class: "solid" }, "확인하기"),
-      el("button", { type: "button", class: "outline", id: "open-pdf", onclick: () => file.click() }, icon("clip"), "PDF 올리기")),
+      el("button", { type: "button", class: "outline", id: "open-pdf", onclick: () => file.click() }, icon("clip"), "PDF나 사진 올리기")),
+    S.reads_scans && el("p", { class: "hint", id: "scan-note" }, "글자가 없는 스캔본과 포스터 사진은 AI 모델이 글자를 읽어요. 하루 판단 횟수에 1회로 세요."),
     // LangSmith 추적이 켜져 있으면(S.tracing) 판정기가 읽은 공고 글이 추적 기록에 남는다
-    S.tracing && el("p", { class: "hint", id: "trace-note" }, "넣은 공고 글은 판단 기록(LangSmith)에 남아요.")));
+    S.tracing && el("p", { class: "hint", id: "trace-note" }, S.reads_scans ? "넣은 공고 글과 사진은 판단 기록(LangSmith)에 남아요." : "넣은 공고 글은 판단 기록(LangSmith)에 남아요.")));
   text.focus();
 }
 for (const b of document.querySelectorAll("[data-open=add]")) b.onclick = () => S && composer();
 
 const MAX_PDF = 10 * 1024 * 1024;
+const NOTICE_FILES = "application/pdf,.pdf,image/png,image/jpeg,image/webp,image/heic,.png,.jpg,.jpeg,.webp,.heic";
+const isPdf = (f) => /\.pdf$/i.test(f.name) || f.type === "application/pdf";
+const isPhoto = (f) => /\.(png|jpe?g|webp|heic)$/i.test(f.name) || /^image\/(png|jpeg|webp|heic)$/.test(f.type);
 
-/** PDF 공고 한 건을 올린다. 서버가 글을 꺼내 붙여 넣은 공고와 똑같이 판단한다. */
+/** PDF 나 포스터 사진 공고 한 건을 올린다. 서버가 글을 꺼내 붙여 넣은 공고와 똑같이 판단한다. */
 async function sendPdf(file) {
   if (!S || !file) return;
-  if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") return say("PDF 파일만 올릴 수 있어요.", true);
-  if (file.size > MAX_PDF) return say("PDF는 10MB까지 올릴 수 있어요.", true);
-  const out = await act(file, ({ judged }) => outcome(judged.at(-1)), "/api/pdf");
+  if (!isPdf(file) && !isPhoto(file)) return say("PDF나 사진(PNG, JPG) 파일만 올릴 수 있어요.", true);
+  if (file.size > MAX_PDF) return say(`${isPdf(file) ? "PDF는" : "사진은"} 10MB까지 올릴 수 있어요.`, true);
+  const done = ({ judged, read_by_model }) => `${read_by_model ? "AI 모델이 글자를 읽었어요. " : ""}${outcome(judged.at(-1))}`;
+  const out = await act(file, done, "/api/pdf");
   if (out && $("sheet").open && $("sheet").classList.contains("add")) $("sheet").close();
 }
 
-// 화면 어디에든 PDF 를 끌어다 놓으면 올린다. 끄는 동안만 안내 막을 띄운다
+// 화면 어디에든 PDF 나 사진을 끌어다 놓으면 올린다. 끄는 동안만 안내 막을 띄운다
 const carriesFiles = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
 let dragging = 0;
 const dropOff = () => { dragging = 0; document.body.classList.remove("dropping"); };

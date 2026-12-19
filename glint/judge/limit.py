@@ -156,6 +156,22 @@ class DailyLimit:
         self._add(_requests(run))
         return run
 
+    def spend(self, call: Callable[[], Any]) -> tuple[Any, Optional[str]]:
+        """판정 밖에서 모델을 한 번 부른다(스캔한 공고 읽기, ocr.py). 판정과 같은 한도로 1회를 센다.
+        한도에 닿았거나 오류 뒤 멈춘 동안이면 부르지 않고 (None, 이유)를, 불렀으면 (결과, None)을 돌려준다."""
+        why = self._why()
+        if why:
+            return None, why
+        try:
+            out = call()
+        except Exception as e:  # 실패한 요청도 비용이 든다
+            self._add(1)
+            if service_error(e):
+                self._paused_until = self.clock() + self.pause
+            raise
+        self._add(1)
+        return out, None
+
     # --- 사용량 ---
 
     def _roll(self) -> None:

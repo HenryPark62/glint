@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import secrets
@@ -26,7 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import cv as cvlib
 from . import ics
-from . import pdf
+from . import ocr, pdf
 from .judge import load_judge
 from .judge.limit import VISITOR, with_daily_limit
 from .ledger import Ledger
@@ -34,6 +35,8 @@ from .pipeline import Pipeline
 from .replay import DATASETS as ALL_DATASETS
 from .replay import PREBUILT, ROOT, SAMPLE_EVENTS, SAMPLE_PROFILE, Replayer, build_seed, event_files, seed_matches
 from .schema import Notice, NoticePayload, Profile
+
+log = logging.getLogger("glint.web")
 
 EVENTS = os.environ.get("GLINT_EVENTS", str(SAMPLE_EVENTS))
 PROFILE = os.environ.get("GLINT_PROFILE", str(SAMPLE_PROFILE))
@@ -236,6 +239,7 @@ def state(db: Ledger) -> dict:
         "clock": db.clock,
         "judge": judge.name,
         "limit": judge.usage() if hasattr(judge, "usage") else None,
+        "reads_scans": hasattr(judge, "spend"),  # 스캔한 PDF 와 사진을 모델로 읽을 수 있는가(ocr.py)
         # 처음 받아 둔 장부를 판단한 판정기. 「처음부터 다시 보기」를 누르면 None
         "seed_judge": _meta_or_none(db, "judge"),
         "tracing": tracing(),
@@ -380,7 +384,7 @@ def delivery(db: Ledger, r: dict) -> tuple[Optional[str], Optional[str]]:
     """
     if r["kind"] == "reminder":
         return "instant", None
-    if r["kind"] != "judgment" or not r["alert"] or r["trigger"] in BY_USER or r["source"] in ("수신함", "PDF 파일"):
+    if r["kind"] != "judgment" or not r["alert"] or r["trigger"] in BY_USER or r["source"] in USER_SOURCES:
         return None, None
     if r["alert"] in URGENT_ALERTS or r["trigger"] == "organizer_reply":
         return "instant", None
@@ -441,6 +445,10 @@ def _notice_id(db: Ledger, a: Act) -> str:
 
 
 INBOX_LIMIT = 30
+
+
+# 사용자가 화면에서 넣은 공고의 출처(붙여 넣은 글, 글자가 든 PDF, 글자를 모델로 읽은 스캔본과 사진)
+USER_SOURCES = ("수신함", "PDF 파일", "스캔한 PDF", "포스터 사진")
 
 
 def _add_notice(db: Ledger, p: Pipeline, title: str, text: str, source: str) -> None:
@@ -655,26 +663,54 @@ def _changes(db: Ledger, do: Callable[[], Any]) -> dict:
 
 @app.post("/api/pdf")
 async def upload_pdf(request: Request, response: Response) -> dict:
-    """PDF 공고 한 건을 받는다. 글을 꺼내 붙여 넣은 공고와 똑같이 판단한다. 본문은 파일 그대로(application/pdf)."""
+    """PDF 나 포스터 사진 공고 한 건을 받는다. 글을 꺼내 붙여 넣은 공고와 똑같이 판단한다. 본문은 파일 그대로.
+    글자가 든 PDF 는 모델 없이 읽고, 스캔한 PDF 와 사진은 모델이 글자를 읽는다(ocr.py, 하루 한도에 1회로 셈)."""
     size = request.headers.get("content-length", "")
     if size.isdigit() and int(size) > pdf.MAX_BYTES:
-        raise HTTPException(413, "PDF는 10MB까지 올릴 수 있어요")
+        raise HTTPException(413, "PDF와 사진은 10MB까지 올릴 수 있어요")
     data = bytearray()
     async for chunk in request.stream():
         data += chunk
         if len(data) > pdf.MAX_BYTES:
-            raise HTTPException(413, "PDF는 10MB까지 올릴 수 있어요")
+            raise HTTPException(413, "PDF와 사진은 10MB까지 올릴 수 있어요")
     return await run_in_threadpool(_add_pdf, request, response, bytes(data))
 
 
 def _add_pdf(request: Request, response: Response, data: bytes) -> dict:
+    mime = ocr.image_type(data)
+    text, source = None, "포스터 사진"
+    if mime is None:
+        try:
+            text, source = pdf.pdf_text(data), "PDF 파일"  # 장부를 잡기 전에 읽는다. 큰 파일을 읽는 동안 같은 사람의 다른 버튼이 막히지 않게
+        except ValueError as e:
+            if str(e) == pdf.NOT_PDF:
+                raise HTTPException(400, "PDF나 사진(PNG, JPG) 파일만 올릴 수 있어요.") from e
+            if str(e) != pdf.EMPTY:
+                raise HTTPException(400, str(e)) from e
+            mime, source = ocr.PDF, "스캔한 PDF"
+    with session(request, response) as db:
+        if text is None:
+            text = _read_scan(data, mime)  # 접속자 한도를 세도록 세션 안에서 부른다
+        p = Replayer(db, judge).pipeline
+        out = _changes(db, lambda: _add_notice(db, p, pdf.title_of(text), text, source))
+        out["read_by_model"] = source in ("스캔한 PDF", "포스터 사진")
+        return out
+
+
+def _read_scan(data: bytes, mime: str) -> str:
+    """스캔한 PDF 나 사진의 글을 모델로 읽는다. 읽지 못하면 사용자에게 보일 문장을 담아 HTTPException 을 낸다."""
+    if not hasattr(judge, "spend"):  # 키워드 규칙만 쓰는 서버
+        raise HTTPException(400, pdf.EMPTY if mime == ocr.PDF else ocr.NO_MODEL_IMAGE)
     try:
-        text = pdf.pdf_text(data)  # 장부를 잡기 전에 읽는다. 큰 파일을 읽는 동안 같은 사람의 다른 버튼이 막히지 않게
+        text, why = judge.spend(lambda: ocr.transcribe(data, mime))
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
-    with session(request, response) as db:
-        p = Replayer(db, judge).pipeline
-        return _changes(db, lambda: _add_notice(db, p, pdf.title_of(text), text, "PDF 파일"))
+    except Exception as e:
+        log.warning("스캔 읽기 실패: %s", type(e).__name__)
+        raise HTTPException(400, ocr.FAILED) from e
+    if why:
+        raise HTTPException(400, ocr.PAUSED if why == "paused" else ocr.LIMIT)
+    return text
 
 
 class CvIn(BaseModel):

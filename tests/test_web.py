@@ -379,11 +379,86 @@ def test_pdf_upload(visitor):
 
 
 def test_pdf_upload_explains_what_it_cannot_read(visitor):
+    """모델이 없는 서버(키워드 규칙)에서는 스캔본과 사진을 읽지 못한다고 알린다."""
     c = visitor()
-    assert "PDF 파일이 아니에요" in upload(c, b"hello", status=400)["detail"]
+    assert c.get("/api/state").json()["reads_scans"] is False
+    assert "PDF나 사진" in upload(c, b"hello", status=400)["detail"]
     assert "스캔한 PDF" in upload(c, make_pdf([]), status=400)["detail"]
+    assert "사진 속 글자" in upload(c, PNG, status=400)["detail"]
     assert "10MB" in upload(c, b"%PDF-" + b"0" * web.pdf.MAX_BYTES, status=413)["detail"]
     assert c.get("/api/state").json()["feed"] == []
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 64
+SCANS = {
+    "application/pdf": "2027 가상 포스터 공모전\n주최: 가상문화재단\n대상: 대학 재학생 누구나\n접수: 2027. 1. 20.까지\n신청 방법: 누리집",
+    "image/png": "2027 가상 사진 챌린지\n주최: 가상사진협회\n대상: 대학(원)생 누구나\n접수 기간: 2027. 1. 25.까지",
+}
+
+
+@pytest.fixture
+def scanner(visitor, monkeypatch):
+    """모델로 판정하는 서버. 글자 읽기는 가짜로 바꾸고, 판정은 비용이 드는 판정기처럼 센다."""
+    from glint.judge.limit import DailyLimit
+    from glint.judge.stub import RuleStubJudge
+
+    calls = []
+
+    def fake(data, mime, model=None):
+        calls.append(mime)
+        return SCANS[mime]
+
+    monkeypatch.setattr(web.ocr, "transcribe", fake)
+    limit = DailyLimit(RuleStubJudge(), RuleStubJudge(), limit=100, per_visitor=10)
+    monkeypatch.setattr(web, "judge", limit)
+    return visitor, calls, limit, monkeypatch
+
+
+def test_scanned_pdf_and_photo_are_read_once_and_counted(scanner):
+    visitor, calls, limit, _ = scanner
+    c = visitor()
+    assert c.get("/api/state").json()["reads_scans"] is True
+    out = upload(c, make_pdf([]))
+    assert calls == ["application/pdf"] and out["read_by_model"] is True
+    assert out["judged"][-1]["title"] == "2027 가상 포스터 공모전"
+    s = out["state"]
+    assert s["feed"][-1]["source"] == "스캔한 PDF"
+    k = card(s, "가상 포스터 공모전")
+    assert k["deadline"] == "2027-01-20" and "주최: 가상문화재단" in "".join(x["text"] for x in k["original"])
+    used = s["limit"]["visitor"]["used"]
+    out = upload(c, PNG)
+    assert calls == ["application/pdf", "image/png"] and out["state"]["feed"][-1]["source"] == "포스터 사진"
+    assert out["state"]["limit"]["visitor"]["used"] == used + 2  # 글자 읽기 1회 + 판정 1회
+    # 글자가 든 PDF 는 모델로 읽지 않는다
+    out = upload(c, make_pdf(["Global Startup Camp 2027", "Open to all university students.", "Apply by 2027-01-20."]))
+    assert calls == ["application/pdf", "image/png"] and out["read_by_model"] is False
+
+
+def test_scans_stop_at_the_daily_limit(scanner):
+    visitor, calls, limit, _ = scanner
+    limit.limit = 0
+    c = visitor()
+    assert "횟수를 다 썼어요" in upload(c, make_pdf([]), status=400)["detail"]
+    assert calls == [] and c.get("/api/state").json()["feed"] == []
+
+
+def test_scan_errors_are_explained_and_pause_the_model(scanner):
+    visitor, calls, limit, monkeypatch = scanner
+    c = visitor()
+
+    def no_text(data, mime, model=None):
+        raise ValueError(web.ocr.NO_TEXT)
+
+    monkeypatch.setattr(web.ocr, "transcribe", no_text)
+    assert "공고 글자를 찾지 못했어요" in upload(c, PNG, status=400)["detail"]
+
+    def slow(data, mime, model=None):
+        raise TimeoutError("model timed out")
+
+    monkeypatch.setattr(web.ocr, "transcribe", slow)
+    assert "읽지 못했어요" in upload(c, PNG, status=400)["detail"]
+    assert "잠시 불안정해요" in upload(c, PNG, status=400)["detail"]  # 오류 뒤 2분은 부르지 않는다
+    assert limit.usage()["used"] == 2 and c.get("/api/state").json()["feed"] == []
 
 
 def test_profile_keeps_optional_age_residence_and_school(visitor):

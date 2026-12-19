@@ -67,9 +67,9 @@ code { display: block; margin: 2px 0 8px; font: 600 12.5px/1.3 Consolas, "Cascad
 
 <!-- 입력 -->
 <div class="box in" style="left: 56px"><b>화면에서 한 행동</b><code>web.py</code>승인, 거절, 제외, 알림으로 옮기기, 유형 끄기, 프로필 수정, 회신 받기</div>
-<div class="box in" style="left: 317px"><b>예제 이벤트 재생</b><code>replay.py · data/*.jsonl</code>PDF, 사진, 메일로 만든 예제 공고를 JSON으로 적어 시간 순서대로 넣습니다.</div>
+<div class="box in" style="left: 317px"><b>예제 이벤트 재생</b><code>replay.py · data/*.jsonl</code>메일, 사진으로 받은 공고를 JSON으로 적어 시간 순서대로 넣습니다.</div>
 <div class="box in" style="left: 578px"><b>공고 넣기</b><code>web.py</code>단톡방 글이나 메일을 붙여 넣으면 예제와 같은 흐름을 탑니다.</div>
-<div class="box in" style="left: 839px"><b>PDF 올리기</b><code>pdf.py · pypdf</code>글자가 든 PDF를 읽어 붙여 넣은 글과 같은 흐름에 넣습니다.</div>
+<div class="box in" style="left: 839px"><b>PDF와 사진 올리기</b><code>pdf.py · ocr.py</code>글자가 든 PDF는 바로 읽고, 스캔본과 사진은 모델이 옮겨 적습니다.</div>
 
 <div class="say" style="left: 252px; top: 246px">회신, 프로필 변경, 재시도는 바로 다시 판단</div>
 <div class="say" style="left: 846px; top: 246px">원문에 없으면 한 번 더</div>

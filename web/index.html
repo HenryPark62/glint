@@ -70,7 +70,7 @@
         <h2 id="agent-title">Glimy 활동 기록</h2>
         <button type="button" class="more" id="feed-more" aria-expanded="false" aria-controls="feed" hidden>전체 보기</button>
       </div>
-      <!-- 휴대폰에서 공고를 붙여 넣거나 PDF 를 올리는 곳. 넓은 화면에서는 머리말의 같은 버튼을 쓴다 -->
+      <!-- 휴대폰에서 공고를 붙여 넣거나 PDF·사진을 올리는 곳. 넓은 화면에서는 머리말의 같은 버튼을 쓴다 -->
       <button type="button" class="outline add-open add-in-log" data-open="add"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>공고 넣기</button>
       <div id="asks" class="asks" aria-label="결정할 일"></div>
       <!-- 바로 알림과 하루 한 번 묶음 알림. app.js 의 renderDigest 가 채운다 -->
@@ -88,8 +88,8 @@
   <a href="#agent" data-tab="agent"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>활동 기록<span class="badge" id="tab-badge" hidden></span></a>
   <button type="button" data-tab="profile"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.2-4 4.4-6 8-6s6.8 2 8 6"/></svg>프로필</button>
 </nav>
-<!-- PDF 파일을 화면에 끌어 올렸을 때만 보인다 -->
-<div class="drop" id="drop" aria-hidden="true"><p>PDF 파일을 놓으면 바로 확인해요</p></div>
+<!-- PDF 나 사진 파일을 화면에 끌어 올렸을 때만 보인다 -->
+<div class="drop" id="drop" aria-hidden="true"><p>PDF나 사진을 놓으면 바로 확인해요</p></div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <dialog id="sheet" aria-labelledby="sheet-title"></dialog>
 <noscript>이 화면은 자바스크립트를 켜야 볼 수 있어요.</noscript>

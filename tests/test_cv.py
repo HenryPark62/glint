@@ -75,6 +75,39 @@ def test_english_labels_and_table_cvs_keep_no_personal_lines():
     assert (values(row)["age"], values(row)["residence"]) == (24, "서울") and row["hidden"] == 2
 
 
+def test_english_cvs_fill_the_profile():
+    one = values(cv.read("Glimy Kim\nglimy@example.com | +82 10-0000-0000\nEducation\n"
+                         "Gasang University, B.S. in Industrial Engineering, expected graduation 2027.02 (enrolled)\n"
+                         "Experience\n2025.07 Campus AI Hackathon, team lead", TODAY))
+    assert {k: one[k] for k in ("school", "degree", "status", "expected_graduation", "major")} == {
+        "school": "Gasang University", "degree": "학부", "status": "재학", "expected_graduation": "2027-02", "major": "산업공학"}
+    assert one["interests"] == ["해커톤"] and "AI" in one["topics"]
+    # 학교와 학위를 두 줄로 쓴 CV, 대문자 이름, 고등학교 줄
+    two = cv.read("JIHO PARK\nEducation\nSeoul National University, Seoul\n"
+                  "Bachelor of Science in Computer Science and Engineering, Mar 2022 - Feb 2027 (expected)\n"
+                  "Gasang High School, graduated 2022\nWork Experience\nSoftware Engineering Intern, Gasang Tech", TODAY)
+    assert "JIHO PARK" not in two["lines"]
+    assert {k: values(two)[k] for k in ("school", "status", "expected_graduation", "major")} == {
+        "school": "Seoul National University", "status": "재학", "expected_graduation": "2027-02", "major": "컴퓨터공학"}
+    grad = values(cv.read("Education\nUniversity of Seoul, M.S. in Statistics, currently enrolled (2025 - present)\n"
+                          "Gasang University, B.A. in Economics, graduated Feb 2025", TODAY))
+    assert (grad["school"], grad["degree"], grad["status"], grad["major"]) == ("University of Seoul", "석사", "재학", "통계학")
+    leave = values(cv.read("Education\nKorea Advanced Institute of Science and Technology (KAIST), Mechanical Engineering major, on leave of absence", TODAY))
+    assert (leave["status"], leave["major"]) == ("휴학", "기계공학")
+    plain = values(cv.read("Education\nGasang University, Industrial Engineering (enrolled)", TODAY))
+    assert (plain["school"], plain["status"], plain["major"]) == ("Gasang University", "재학", "산업공학")
+
+
+def test_lines_that_only_start_like_personal_labels_are_kept():
+    kept = ["메일 자동 분류 AI 개발 프로젝트", "나이키 마케팅 공모전 장려상", "이름 짓기 공모전 대상", "전화 상담 봉사 (2023)",
+            "주소 기반 상권 분석 프로젝트", "출생률 데이터 분석 (2024)", "Mobile app development project, 2024", "Phone case design contest winner"]
+    found = cv.read("경험\n" + "\n".join(kept), TODAY)
+    assert found["lines"][1:] == kept and found["hidden"] == 0
+    # 값이 있는 개인 정보 줄은 그대로 지운다
+    gone = cv.read("경험\n이름 김글리\n메일 glimy@example.com\n전화 010 1234 5678\n주소 부산광역시 가상구\n나이 만 22세\n성별 여\n2025 AI 해커톤 참가", TODAY)
+    assert gone["lines"] == ["경험", "2025 AI 해커톤 참가"] and values(gone)["age"] == 22 and values(gone)["residence"] == "부산"
+
+
 def test_fit_pairs_cv_lines_with_notice_lines():
     found = cv.read(SAMPLE, TODAY)
     raw = "2027 캠퍼스 AI 해커톤\n주최: 가상대학교 SW중심대학사업단\n지원 자격: 국내 대학(원)생\n신청 방법: 웹에서 접수"
