@@ -236,6 +236,7 @@ def test_real_claude_client_sends_no_forced_tool_choice(make, monkeypatch):
         assert sorted(t["name"] for t in p["tools"]) == sorted(READ_TOOLS)
         assert p["output_config"]["format"]["type"] == "json_schema"
         assert (p["model"], p["max_tokens"]) == ("claude-opus-5-5", CLAUDE_MAX_TOKENS)
+        assert "보충: 묻는 범위" in json.dumps(p["system"], ensure_ascii=False)  # Claude 에만 덧붙이는 지침
     assert r.db.one("SELECT model FROM attempts")["model"] == "claude-opus-5-5"
 
 

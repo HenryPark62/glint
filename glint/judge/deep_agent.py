@@ -138,6 +138,15 @@ PROMPT = """너는 GLINT 공고 판정 에이전트다. 대학생·대학원생 
 - 요청에 「이전 시도의 문제」가 있으면 그 문제를 고친 결과를 낸다.
 - 최종 답은 JudgeResult 구조화 출력 하나다."""
 
+# Claude 모델에만 덧붙이는 지침. Gemini 에 보내는 PROMPT 는 바꾸지 않는다.
+# Claude 는 공고가 요구한다고 밝히지 않은 것까지 확인하려는 쪽으로 읽을 때가 있어(12/21 Haiku 5.5 시나리오 점검) 그 범위를 좁힌다.
+CLAUDE_NOTES = """
+
+## 보충: 묻는 범위
+- 사용자에게 묻거나 HOLD 로 두는 것은 공고가 지원 조건으로 밝힌 것에 한한다. 공고에 적히지 않은 나이·거주지·소속 대학·팀 여부는 프로필에 없어도 묻지 않는다.
+- 제출 서류나 신청 방법에 팀 관련 서류(「팀원 명단」)가 있다는 것만으로는 지원할 때 팀이 있어야 한다고 보지 않는다. 공고가 팀 단위로만 신청을 받는다고 밝혔을 때만 팀 구성 기준의 HOLD 다. 그렇지 않으면 다른 조건에 따라 판단하고, NOTIFY 이면 그 서류를 준비 목록에 넣는다.
+- 같은 공고는 같은 자료로 다시 판단해도 결론이 같아야 한다. 위 기준으로 정해지는 결론을 더 신중한 쪽으로 바꾸지 않는다."""
+
 
 # GLINT_MODEL 의 앞부분에 쓸 수 있는 이름 → LangChain 의 제공자 이름
 PROVIDERS = {"gemini": "google_genai", "google": "google_genai", "google_genai": "google_genai",
@@ -415,7 +424,7 @@ class DeepAgentJudge:
         agent = create_deep_agent(  # 그래프 생성은 20ms 남짓이라 판정마다 새로 만든다
             model=self._model,
             tools=reader.tools(),
-            system_prompt=PROMPT,
+            system_prompt=PROMPT + CLAUDE_NOTES if is_claude(self._model) else PROMPT,
             middleware=[only_read_tools, only_this_notice],
             response_format=answer,
         )
