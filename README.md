@@ -23,10 +23,10 @@ Glimy는 공모전, 해커톤, 대외활동 공고를 대신 읽고 **내가 지
 | 작품설명서 (10쪽) | [제출물/1_작품설명서.pdf](제출물/1_작품설명서.pdf) |
 | 시연 영상 (2분 57초) | [제출물/2_시연영상.mp4](제출물/2_시연영상.mp4) |
 | 소스 고정 커밋 | 태그 [`submission-2026-12-22`](https://github.com/HenryPark62/glint/tree/submission-2026-12-22), [실행 방법](#내-컴퓨터에서-실행하기), [예제 데이터](data) |
-| 핵심 실행 기록 5건 | [제출물/실행_기록.md](제출물/실행_기록.md) |
-| Deep Agents가 수행한 단계 | [Deep Agents 활용](#deep-agents-활용) |
-| 새로 구현한 범위 | [새로 구현한 범위](#새로-구현한-범위) |
-| 알려진 한계 | [한계](#한계) |
+| 핵심 실행 기록 5건 | [제출물/4_핵심_실행_기록.pdf](제출물/4_핵심_실행_기록.pdf), [실행 기록](제출물/실행_기록.md) |
+| Deep Agents가 수행한 단계 | [제출물/5_DeepAgents_수행_단계.pdf](제출물/5_DeepAgents_수행_단계.pdf), [Deep Agents 활용](#deep-agents-활용) |
+| 새로 구현한 범위 | [제출물/6_새로_구현한_범위.pdf](제출물/6_새로_구현한_범위.pdf), [새로 구현한 범위](#새로-구현한-범위) |
+| 알려진 한계 | [제출물/7_알려진_한계.pdf](제출물/7_알려진_한계.pdf), [한계](#한계) |
 
 체크리스트별 정리는 [제출물](제출물) 폴더에 있습니다.
 
@@ -174,7 +174,7 @@ py -3.11 -m venv .venv
 
 | 폴더 | 내용 |
 |---|---|
-| [`제출물/`](제출물) | 대회 제출물. 작품설명서, 시연 영상, [핵심 실행 기록 5건](제출물/실행_기록.md), 체크리스트별 바로가기 |
+| [`제출물/`](제출물) | 대회 제출물. 작품설명서, 시연 영상, [핵심 실행 기록 5건](제출물/실행_기록.md), 체크리스트 4~7번 PDF(실행 기록, Deep Agents 단계, 새로 구현한 범위, 한계), 체크리스트별 바로가기 |
 | [`glint/`](glint) | 서버. 이벤트 처리 흐름(`pipeline.py`), 예제 재생(`replay.py`), 장부(`ledger.py`), 원문 정리(`normalize.py`), 중복 확인(`dedup.py`), 근거 확인(`verify.py`), 웹 서버(`web.py`), PDF · 사진 · CV 읽기(`pdf.py`, `ocr.py`, `cv.py`), 캘린더 파일(`ics.py`), 시나리오와 평가(`scenarios.py`, `evaluate.py`) |
 | [`glint/judge/`](glint/judge) | 판정기. Deep Agents 판정기([`deep_agent.py`](glint/judge/deep_agent.py)), 키워드 규칙(`stub.py`), 하루 요청 한도(`limit.py`) |
 | [`web/`](web) | 화면. PC 화면(`index.html`, `app.js`, `style.css`), 휴대폰 화면(`phone.html`, `phone.js`), 글꼴과 아이콘 |
