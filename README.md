@@ -176,7 +176,7 @@ GLINT는 ‘반짝이는 빛’이라는 뜻입니다. 전공과 역량이 다�
     <td align="center" valign="top" width="20%">
       <a href="https://github.com/hmlanxin1029"><img src="docs/team/ma-lanxin.jpg" width="112" alt="마란신"></a><br>
       <b>마란신</b><br>
-      <sub>연세대학교<br>국제대학원<br>국제학 전공</sub>
+      <sub>연세대학교<br>국제학대학원<br>국제학 전공</sub>
     </td>
     <td align="center" valign="top" width="20%">
       <a href="https://github.com/insukkwon"><img src="docs/team/kwon-insuk.jpg" width="112" alt="권인석"></a><br>
