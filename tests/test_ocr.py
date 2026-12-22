@@ -50,6 +50,7 @@ class FakeModel:
 
 
 def test_transcribe_sends_the_file_once_and_reads_text_parts():
+    pytest.importorskip("langchain_core")  # 모델 패키지(requirements-agent.txt)가 있을 때만
     # 생각(thinking) 조각은 버리고 글 조각만 잇는다
     model = FakeModel([{"type": "thinking", "thinking": "..."}, {"type": "text", "text": "2027 포스터 공모전\n대상: 대학생 누구나 지원 가능"}])
     pdf = blank_pdf(6)
