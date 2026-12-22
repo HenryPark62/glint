@@ -157,27 +157,27 @@ GLINT는 ‘반짝이는 빛’이라는 뜻입니다. 전공과 역량이 다�
 <table align="center">
   <tr>
     <td align="center" valign="top" width="20%">
-      <a href="https://github.com/hmlanxin1029"><img src="https://github.com/hmlanxin1029.png?size=240" width="112" alt="마란신"></a><br>
+      <a href="https://github.com/hmlanxin1029"><img src="docs/team/ma-lanxin.jpg" width="112" alt="마란신"></a><br>
       <b>마란신</b><br>
       <sub>연세대학교<br>국제대학원<br>국제학 전공</sub>
     </td>
     <td align="center" valign="top" width="20%">
-      <a href="https://github.com/insukkwon"><img src="https://github.com/insukkwon.png?size=240" width="112" alt="권인석"></a><br>
+      <a href="https://github.com/insukkwon"><img src="docs/team/kwon-insuk.jpg" width="112" alt="권인석"></a><br>
       <b>권인석</b><br>
       <sub>POSTECH<br>컴퓨터공학과</sub>
     </td>
     <td align="center" valign="top" width="20%">
-      <a href="https://github.com/userkim7"><img src="https://github.com/userkim7.png?size=240" width="112" alt="김범구"></a><br>
+      <a href="https://github.com/userkim7"><img src="docs/team/kim-beomgu.jpg" width="112" alt="김범구"></a><br>
       <b>김범구</b><br>
       <sub>서울대학교<br>기계공학부</sub>
     </td>
     <td align="center" valign="top" width="20%">
-      <a href="https://github.com/HenryPark62"><img src="https://github.com/HenryPark62.png?size=240" width="112" alt="박우진"></a><br>
+      <a href="https://github.com/HenryPark62"><img src="docs/team/park-woojin.jpg" width="112" alt="박우진"></a><br>
       <b>박우진</b><br>
       <sub>성균관대학교<br>대학원 의학과</sub>
     </td>
     <td align="center" valign="top" width="20%">
-      <a href="https://github.com/jechoi2026-00"><img src="https://github.com/jechoi2026-00.png?size=240" width="112" alt="최정은"></a><br>
+      <a href="https://github.com/jechoi2026-00"><img src="docs/team/choi-jungeun.jpg" width="112" alt="최정은"></a><br>
       <b>최정은</b><br>
       <sub>성균관대학교<br>대학원 의학과</sub>
     </td>
